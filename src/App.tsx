@@ -1,0 +1,216 @@
+import { motion } from "framer-motion";
+import { useEffect, useState } from "react";
+import { hideToTray } from "./api/window";
+import { DockIcon } from "./components/DockIcon";
+import { InputBar } from "./components/InputBar";
+import { NoteList } from "./components/NoteList";
+import { SettingsPage } from "./components/SettingsPage";
+import { useAppConfig } from "./hooks/useAppConfig";
+import { useDock } from "./hooks/useDock";
+import { useNotes } from "./hooks/useNotes";
+import { buildPanelStyle } from "./utils/panelStyle";
+
+type View = "notes" | "settings";
+
+export default function App() {
+  const [view, setView] = useState<View>("notes");
+  const [hintOpen, setHintOpen] = useState(false);
+  const [previewOpacity, setPreviewOpacity] = useState<number | null>(null);
+  const [previewDockOpacity, setPreviewDockOpacity] = useState<number | null>(null);
+  const { config, save, reset, reload } = useAppConfig();
+  const { notes, loading, error, create, update, remove, moveUp, moveDown, moveTo, refresh } =
+    useNotes();
+  const { dockState, startDrag, expandDock, collapseDock, cancelCollapse } = useDock();
+
+  const minimizeWindow = () => {
+    void hideToTray();
+  };
+
+  const openSettings = () => {
+    setPreviewOpacity(null);
+    setPreviewDockOpacity(null);
+    setView("settings");
+  };
+
+  const closeSettings = () => {
+    setPreviewOpacity(null);
+    setPreviewDockOpacity(null);
+    setView("notes");
+  };
+
+  const isSettings = view === "settings";
+  const isDocked = dockState.mode === "docked";
+  const isDockExpanded = dockState.mode === "expanded";
+  const displayOpacity = isDocked
+    ? (previewDockOpacity ?? config.dock_opacity)
+    : (previewOpacity ?? config.window_opacity);
+  const panelStyle = buildPanelStyle(displayOpacity);
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = config.theme;
+  }, [config.theme]);
+
+  const handleImported = async () => {
+    await refresh();
+    await reload();
+  };
+
+  const handleSaveSettings = async (input: Parameters<typeof save>[0]) => {
+    const updated = await save(input);
+    await refresh();
+    return updated;
+  };
+
+  const handleResetSettings = async () => {
+    const updated = await reset();
+    await refresh();
+    return updated;
+  };
+
+  const toggleTheme = async () => {
+    await save({
+      ...config,
+      theme: config.theme === "paper" ? "raycast" : "paper",
+    });
+  };
+
+  if (isDocked) {
+    return (
+      <motion.div
+        className="dock-shell"
+        initial={{ opacity: 0, scale: 0.9 }}
+        animate={{ opacity: displayOpacity, scale: 1 }}
+        transition={{ duration: 0.15, ease: [0.22, 1, 0.36, 1] }}
+      >
+        <DockIcon
+          edge={dockState.edge}
+          onMouseEnter={expandDock}
+          onMouseDown={startDrag}
+        />
+      </motion.div>
+    );
+  }
+
+  const panelEdgeClass = isDockExpanded && dockState.edge ? ` panel--dock-${dockState.edge}` : "";
+
+  return (
+    <motion.div
+      className={`panel${panelEdgeClass}`}
+      style={panelStyle}
+      initial={{ opacity: 0, scale: 0.98 }}
+      animate={{ opacity: displayOpacity, scale: 1 }}
+      transition={{ duration: 0.15, ease: [0.22, 1, 0.36, 1] }}
+      onMouseEnter={isDockExpanded ? cancelCollapse : undefined}
+      onMouseLeave={isDockExpanded ? collapseDock : undefined}
+    >
+      <div className="panel__header">
+        <div
+          className="panel__drag"
+          data-tauri-drag-region
+          onMouseDown={startDrag}
+        >
+          <span className="panel__title">{isSettings ? "设置" : "StickPad"}</span>
+        </div>
+        <div className="panel__actions">
+          <button
+            type="button"
+            className="panel__window-btn"
+            aria-label="最小化"
+            onClick={minimizeWindow}
+          >
+            <svg className="panel__icon" viewBox="0 0 16 16" aria-hidden="true">
+              <path d="M3.5 8h9" />
+            </svg>
+          </button>
+          {isSettings ? (
+            <button type="button" className="panel__back" onClick={closeSettings}>
+              <svg className="panel__icon" viewBox="0 0 16 16" aria-hidden="true">
+                <path d="m9 3-5 5 5 5M4.5 8H13" />
+              </svg>
+              返回
+            </button>
+          ) : (
+            <>
+              <button
+                type="button"
+                className="panel__theme"
+                aria-label={config.theme === "paper" ? "切换至 Raycast 深色主题" : "切换至暖色纸张主题"}
+                title={config.theme === "paper" ? "切换至 Raycast 深色主题" : "切换至暖色纸张主题"}
+                onClick={() => void toggleTheme()}
+              >
+                <svg className="panel__icon" viewBox="0 0 16 16" aria-hidden="true">
+                  {config.theme === "paper" ? (
+                    <path d="M12.8 10.1A5.2 5.2 0 0 1 5.9 3.2 5.2 5.2 0 1 0 12.8 10.1Z" />
+                  ) : (
+                    <>
+                      <circle cx="8" cy="8" r="2.6" />
+                      <path d="M8 1.5v1.3M8 13.2v1.3M1.5 8h1.3M13.2 8h1.3M3.4 3.4l.9.9M11.7 11.7l.9.9M12.6 3.4l-.9.9M4.3 11.7l-.9.9" />
+                    </>
+                  )}
+                </svg>
+              </button>
+              <button
+                type="button"
+                className="panel__settings"
+                aria-label="设置"
+                onClick={openSettings}
+              >
+                <svg className="panel__icon" viewBox="0 0 16 16" aria-hidden="true">
+                  <path d="M8 5.6a2.4 2.4 0 1 0 0 4.8 2.4 2.4 0 0 0 0-4.8Z" />
+                  <path d="M13 9.1v-2.2l-1.3-.3a4 4 0 0 0-.5-1.1l.7-1.1-1.6-1.6-1.1.7a4 4 0 0 0-1.1-.5L7.9 1.7H5.7l-.3 1.3a4 4 0 0 0-1.1.5l-1.1-.7-1.6 1.6.7 1.1a4 4 0 0 0-.5 1.1l-1.3.3v2.2l1.3.3a4 4 0 0 0 .5 1.1l-.7 1.1 1.6 1.6 1.1-.7a4 4 0 0 0 1.1.5l.3 1.3h2.2l.3-1.3a4 4 0 0 0 1.1-.5l1.1.7 1.6-1.6-.7-1.1a4 4 0 0 0 .5-1.1l1.3-.3Z" />
+                </svg>
+              </button>
+            </>
+          )}
+        </div>
+      </div>
+
+      {isSettings ? (
+        <SettingsPage
+          config={config}
+          onSave={handleSaveSettings}
+          onReset={handleResetSettings}
+          onBack={closeSettings}
+          onImported={handleImported}
+          onOpacityPreview={setPreviewOpacity}
+          onDockOpacityPreview={setPreviewDockOpacity}
+          dockPreviewActive={isDocked}
+        />
+      ) : (
+        <>
+          <InputBar onSubmit={create} />
+
+          {error && <div className="panel__error">{error}</div>}
+
+          <NoteList
+            notes={notes}
+            loading={loading}
+            onUpdate={update}
+            onDelete={remove}
+            onMoveUp={moveUp}
+            onMoveDown={moveDown}
+            onMoveTo={moveTo}
+          />
+
+          <div className="panel__footer">
+            <button
+              type="button"
+              className={`panel__hint-btn${hintOpen ? " panel__hint-btn--active" : ""}`}
+              aria-label="使用提示"
+              aria-expanded={hintOpen}
+              onClick={() => setHintOpen((open) => !open)}
+            >
+              !
+            </button>
+            {hintOpen && (
+              <p className="panel__hint-text">
+                双击复制 · 序号跳转 · 悬停编辑 · 可选备注 · 重复添加置顶 · 最多保留{" "}
+                {config.max_items} 条 · 拖至边缘吸附为小图标
+              </p>
+            )}
+          </div>
+        </>
+      )}
+    </motion.div>
+  );
+}
