@@ -13,6 +13,11 @@ use tauri::{
 
 const DOCK_SNAP_DEBOUNCE_MS: u64 = 200;
 
+/// 在停止移动后再结算吸附。IME 组字期间的伪 Moved 不结算，避免拼音候选框把窗口吸成图标。
+///
+/// `app`: 当前应用句柄，用于取主窗口与共享状态。
+///
+/// 无返回值；找不到状态或窗口时直接返回。
 fn schedule_dock_snap_check(app: &tauri::AppHandle) {
     let Some(state) = app.try_state::<AppState>() else {
         return;
@@ -31,12 +36,41 @@ fn schedule_dock_snap_check(app: &tauri::AppHandle) {
         if *state.move_generation.lock().unwrap() != token {
             return;
         }
+        if *state.ime_composing.lock().unwrap() {
+            return;
+        }
         let Some(window) = app.get_webview_window("main") else {
             return;
         };
         if let Ok(view) = dock::finish_window_drag(&window, &state) {
             let _ = window.emit("dock-state-changed", view);
         }
+    });
+}
+
+/// 记录前端 IME 组字状态，供吸附防抖路径判断是否忽略伪移动。
+///
+/// `state`: 应用共享状态。
+/// `composing`: 是否正在拼音 / 组字。
+///
+/// 无返回值。
+#[tauri::command]
+fn set_ime_composing(state: tauri::State<AppState>, composing: bool) {
+    *state.ime_composing.lock().unwrap() = composing;
+}
+
+/// 重新声明置顶。候选框抢走激活后，Windows 可能清掉 TOPMOST，窗口会沉到其它应用下面。
+///
+/// `app`: 当前应用句柄。
+///
+/// 无返回值。在独立线程调用，避免在窗口事件回调里同步改窗口属性导致死锁。
+fn restore_always_on_top(app: &tauri::AppHandle) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let Some(window) = app.get_webview_window("main") else {
+            return;
+        };
+        let _ = window.set_always_on_top(true);
     });
 }
 
@@ -352,6 +386,11 @@ pub fn run() {
                         schedule_dock_snap_check(window.app_handle());
                     }
                 }
+                WindowEvent::Focused(focused) => {
+                    if !*focused {
+                        restore_always_on_top(window.app_handle());
+                    }
+                }
                 WindowEvent::CloseRequested { api, .. } => {
                     api.prevent_close();
                     hide_main_window(window.app_handle());
@@ -375,6 +414,7 @@ pub fn run() {
             get_dock_state,
             finish_window_drag,
             dock_set_expanded,
+            set_ime_composing,
             export_to_path,
             import_from_path,
         ])

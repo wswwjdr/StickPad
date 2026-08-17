@@ -24,7 +24,16 @@ export function InputBar({ onSubmit }: InputBarProps) {
     }
   };
 
+  /**
+   * 回车提交当前输入。组字过程中的回车只确认拼音，不提交便贴。
+   *
+   * @param e 输入框键盘事件
+   * @returns 无返回值
+   */
   const handleKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
+    if (e.nativeEvent.isComposing || e.key === "Process") {
+      return;
+    }
     if (e.key === "Enter") {
       e.preventDefault();
       void submit();

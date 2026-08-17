@@ -9,7 +9,8 @@ export default defineConfig({
   server: {
     port: 1420,
     strictPort: true,
-    host: host || false,
+    // Windows 上 Vite 默认只监听 [::1]，Tauri CLI 探测 localhost 时走 127.0.0.1，会一直 Waiting
+    host: host || "127.0.0.1",
     hmr: host
       ? {
           protocol: "ws",

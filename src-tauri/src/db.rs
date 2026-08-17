@@ -5,9 +5,15 @@ use std::sync::Mutex;
 pub struct AppState {
     pub db: Mutex<Connection>,
     pub move_generation: Mutex<u64>,
+    pub ime_composing: Mutex<bool>,
 }
 
 impl AppState {
+    /// 打开本地 SQLite 并初始化 notes / window_state / settings 表。
+    ///
+    /// `db_path`: 数据库文件路径。
+    ///
+    /// 返回可共享的应用状态；打开或建表失败时返回 rusqlite 错误。
     pub fn new(db_path: PathBuf) -> rusqlite::Result<Self> {
         let conn = Connection::open(db_path)?;
         conn.execute_batch(
@@ -47,6 +53,7 @@ impl AppState {
         Ok(Self {
             db: Mutex::new(conn),
             move_generation: Mutex::new(0),
+            ime_composing: Mutex::new(false),
         })
     }
 }
