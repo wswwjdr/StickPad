@@ -423,6 +423,7 @@ pub fn trim_notes_to_limit(state: &AppState, max_items: usize) -> rusqlite::Resu
 
 #[derive(Clone)]
 pub struct BackupNoteRow {
+    pub id: i64,
     pub content: String,
     pub created_at: i64,
     pub sort_order: i64,
@@ -430,19 +431,21 @@ pub struct BackupNoteRow {
     pub remark: String,
 }
 
+/// 按当前排序读取全部便贴，供导出备份使用（含稳定主键 `id`）。
 pub fn list_notes_for_backup(state: &AppState) -> rusqlite::Result<Vec<BackupNoteRow>> {
     let conn = state.db.lock().unwrap();
     let mut stmt = conn.prepare(
-        "SELECT content, created_at, sort_order, is_sensitive, remark FROM notes ORDER BY sort_order ASC, id ASC",
+        "SELECT id, content, created_at, sort_order, is_sensitive, remark FROM notes ORDER BY sort_order ASC, id ASC",
     )?;
     let rows = stmt
         .query_map([], |row| {
             Ok(BackupNoteRow {
-                content: row.get(0)?,
-                created_at: row.get(1)?,
-                sort_order: row.get(2)?,
-                is_sensitive: row.get::<_, i32>(3)? != 0,
-                remark: row.get(4)?,
+                id: row.get(0)?,
+                content: row.get(1)?,
+                created_at: row.get(2)?,
+                sort_order: row.get(3)?,
+                is_sensitive: row.get::<_, i32>(4)? != 0,
+                remark: row.get(5)?,
             })
         })?
         .collect::<Result<Vec<_>, _>>()?;

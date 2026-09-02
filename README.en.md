@@ -88,7 +88,7 @@ Output: `src-tauri/target/release/`.
 
 - All data is stored locally at `{exe directory}/data/stickpad.db` — **no network, no cloud**
 - The “sensitive” flag only masks list previews; **double-click copy and exported backups are plaintext**
-- Importing a backup **overwrites** all notes and settings (confirmation dialog shown)
+- Importing a backup **merges** notes (updates existing, adds missing, keeps local-only extras) and **replaces** settings (confirmation dialog shown)
 - **Upgrading versions**: no automatic schema migration yet — export a backup from Settings before upgrading
 
 ---

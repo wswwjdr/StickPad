@@ -335,7 +335,7 @@ export function NoteItem({
         )}
       </div>
       {!editing && (
-        <>
+        <div className="note-item__actions">
           <button
             type="button"
             className="note-item__move"
@@ -390,7 +390,7 @@ export function NoteItem({
               <path d="m4 4 8 8M12 4l-8 8" />
             </svg>
           </button>
-        </>
+        </div>
       )}
     </motion.div>
   );

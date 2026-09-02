@@ -146,7 +146,7 @@ export function SettingsPage({
       if (!filePath) {
         return;
       }
-      const confirmed = await ask("将覆盖当前全部便贴与设置，是否继续？", {
+      const confirmed = await ask("将合并备份中的便贴，是否继续？", {
         title: "导入数据",
         kind: "warning",
       });

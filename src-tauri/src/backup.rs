@@ -9,6 +9,7 @@ use tauri::{AppHandle, Manager};
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct BackupNote {
+    pub id: i64,
     pub content: String,
     pub created_at: i64,
     pub sort_order: i64,
@@ -43,12 +44,14 @@ fn clamp_settings(cfg: AppConfig) -> AppConfig {
     }
 }
 
+/// 从当前数据库组装备份结构（notes 含 id，settings 完整写入）。
 pub fn build_backup(state: &AppState) -> Result<BackupFile, String> {
     let rows = db::list_notes_for_backup(state).map_err(|e| e.to_string())?;
     let settings = db::get_settings(state).map_err(|e| e.to_string())?;
     let notes = rows
         .into_iter()
         .map(|row| BackupNote {
+            id: row.id,
             content: row.content,
             created_at: row.created_at,
             sort_order: row.sort_order,
@@ -64,19 +67,27 @@ pub fn build_backup(state: &AppState) -> Result<BackupFile, String> {
     })
 }
 
+/// 将备份写入指定 JSON 路径。
 pub fn write_backup_file(path: &Path, backup: &BackupFile) -> Result<(), String> {
     let file = File::create(path).map_err(|e| e.to_string())?;
     let writer = BufWriter::new(file);
     serde_json::to_writer_pretty(writer, backup).map_err(|e| e.to_string())
 }
 
+/// 读取并反序列化备份文件；格式无效时 fail-fast。
 pub fn read_backup_file(path: &Path) -> Result<BackupFile, String> {
     let file = File::open(path).map_err(|e| e.to_string())?;
     let reader = BufReader::new(file);
     serde_json::from_reader(reader).map_err(|_| "备份文件格式无效".to_string())
 }
 
-fn replace_notes_and_settings(
+/// 按 id 合并便贴并覆盖 settings。
+///
+/// - 备份中已有同 id：用备份字段覆盖本地
+/// - 备份中新 id：插入并保留该 id
+/// - 本地有、备份无的条目：保留
+/// - 合并后同步 AUTOINCREMENT 序列，避免后续自增 id 冲突
+fn merge_notes_and_replace_settings(
     state: &AppState,
     notes: &[BackupNote],
     cfg: &AppConfig,
@@ -85,19 +96,39 @@ fn replace_notes_and_settings(
         let conn = state.db.lock().unwrap();
         let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
 
-        tx.execute("DELETE FROM notes", [])
-            .map_err(|e| e.to_string())?;
-
         for note in notes {
             tx.execute(
-                "INSERT INTO notes (content, created_at, sort_order, is_sensitive, remark) VALUES (?1, ?2, ?3, ?4, ?5)",
+                "
+                INSERT INTO notes (id, content, created_at, sort_order, is_sensitive, remark)
+                VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+                ON CONFLICT(id) DO UPDATE SET
+                    content = excluded.content,
+                    created_at = excluded.created_at,
+                    sort_order = excluded.sort_order,
+                    is_sensitive = excluded.is_sensitive,
+                    remark = excluded.remark
+                ",
                 params![
+                    note.id,
                     note.content,
                     note.created_at,
                     note.sort_order,
                     note.is_sensitive as i32,
                     note.remark,
                 ],
+            )
+            .map_err(|e| e.to_string())?;
+        }
+
+        let max_id: i64 = tx
+            .query_row("SELECT COALESCE(MAX(id), 0) FROM notes", [], |row| row.get(0))
+            .map_err(|e| e.to_string())?;
+        tx.execute("DELETE FROM sqlite_sequence WHERE name = 'notes'", [])
+            .map_err(|e| e.to_string())?;
+        if max_id > 0 {
+            tx.execute(
+                "INSERT INTO sqlite_sequence (name, seq) VALUES ('notes', ?1)",
+                params![max_id],
             )
             .map_err(|e| e.to_string())?;
         }
@@ -124,12 +155,14 @@ fn replace_notes_and_settings(
     db::trim_notes_to_limit(state, cfg.max_items).map_err(|e| e.to_string())
 }
 
+/// 应用备份：合并 notes、覆盖 settings，返回 clamp 后的配置。
 pub fn apply_backup(state: &AppState, backup: BackupFile) -> Result<AppConfig, String> {
     let cfg = clamp_settings(backup.settings);
-    replace_notes_and_settings(state, &backup.notes, &cfg)?;
+    merge_notes_and_replace_settings(state, &backup.notes, &cfg)?;
     Ok(cfg)
 }
 
+/// 导入备份并同步主窗口吸附尺寸/透明度。
 pub fn import_backup(app: &AppHandle, state: &AppState, backup: BackupFile) -> Result<(), String> {
     let cfg = apply_backup(state, backup)?;
 
@@ -140,11 +173,13 @@ pub fn import_backup(app: &AppHandle, state: &AppState, backup: BackupFile) -> R
     Ok(())
 }
 
+/// 导出当前数据到指定路径。
 pub fn export_to_path(state: &AppState, path: &str) -> Result<(), String> {
     let backup = build_backup(state)?;
     write_backup_file(Path::new(path), &backup)
 }
 
+/// 从指定路径读取备份并导入。
 pub fn import_from_path(app: &AppHandle, state: &AppState, path: &str) -> Result<(), String> {
     let backup = read_backup_file(Path::new(path))?;
     import_backup(app, state, backup)
@@ -172,12 +207,12 @@ mod tests {
     }
 
     #[test]
-    fn export_import_roundtrip_replaces_notes_and_settings() {
+    fn export_import_roundtrip_merges_notes_and_replaces_settings() {
         let (db_path, json_path) = temp_paths();
         let state = AppState::new(db_path.clone()).unwrap();
 
-        db::add_note(&state, "alpha", "", 20).unwrap();
-        db::add_note(&state, "beta", "", 20).unwrap();
+        let alpha = db::add_note(&state, "alpha", "", 20).unwrap();
+        let beta = db::add_note(&state, "beta", "", 20).unwrap();
         db::save_settings(
             &state,
             &AppConfig {
@@ -193,16 +228,29 @@ mod tests {
 
         export_to_path(&state, json_path.to_str().unwrap()).unwrap();
 
+        let exported = read_backup_file(&json_path).unwrap();
+        assert_eq!(exported.notes.len(), 2);
+        assert!(exported.notes.iter().any(|n| n.id == alpha.id));
+        assert!(exported.notes.iter().any(|n| n.id == beta.id));
+
         db::add_note(&state, "gamma", "", 20).unwrap();
+        db::update_note(&state, beta.id, "beta-local", "local-remark", false).unwrap();
         db::save_settings(&state, &AppConfig::default()).unwrap();
 
         let backup = read_backup_file(&json_path).unwrap();
         apply_backup(&state, backup).unwrap();
 
         let notes = db::list_notes(&state).unwrap();
-        assert_eq!(notes.len(), 2);
-        assert_eq!(notes[0].content, "beta");
-        assert_eq!(notes[1].content, "alpha");
+        assert_eq!(notes.len(), 3);
+
+        let beta_after = notes.iter().find(|n| n.id == beta.id).unwrap();
+        assert_eq!(beta_after.content, "beta");
+        assert_eq!(beta_after.remark, "");
+
+        let alpha_after = notes.iter().find(|n| n.id == alpha.id).unwrap();
+        assert_eq!(alpha_after.content, "alpha");
+
+        assert!(notes.iter().any(|n| n.content == "gamma"));
 
         let settings = db::get_settings(&state).unwrap();
         assert_eq!(settings.max_items, 30);
@@ -211,6 +259,39 @@ mod tests {
 
         let window_state = db::get_window_state(&state).unwrap();
         assert_eq!(window_state.0, 100.0);
+
+        let _ = fs::remove_file(db_path);
+        let _ = fs::remove_file(json_path);
+    }
+
+    #[test]
+    fn import_inserts_new_id_and_keeps_autoincrement_safe() {
+        let (db_path, json_path) = temp_paths();
+        let state = AppState::new(db_path.clone()).unwrap();
+
+        let local = db::add_note(&state, "local-only", "", 20).unwrap();
+        export_to_path(&state, json_path.to_str().unwrap()).unwrap();
+
+        let mut backup = read_backup_file(&json_path).unwrap();
+        backup.notes.push(BackupNote {
+            id: local.id + 100,
+            content: "from-backup".into(),
+            created_at: 1,
+            sort_order: 99,
+            is_sensitive: false,
+            remark: "r".into(),
+        });
+        apply_backup(&state, backup).unwrap();
+
+        let notes = db::list_notes(&state).unwrap();
+        assert_eq!(notes.len(), 2);
+        assert!(notes.iter().any(|n| n.id == local.id && n.content == "local-only"));
+        assert!(notes
+            .iter()
+            .any(|n| n.id == local.id + 100 && n.content == "from-backup"));
+
+        let added = db::add_note(&state, "after-import", "", 20).unwrap();
+        assert!(added.id > local.id + 100);
 
         let _ = fs::remove_file(db_path);
         let _ = fs::remove_file(json_path);
