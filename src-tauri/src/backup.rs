@@ -81,10 +81,11 @@ pub fn read_backup_file(path: &Path) -> Result<BackupFile, String> {
     serde_json::from_reader(reader).map_err(|_| "备份文件格式无效".to_string())
 }
 
-/// 按 id 合并便贴并覆盖 settings。
+/// 按 (id, created_at) 合并便贴并覆盖 settings。
 ///
-/// - 备份中已有同 id：用备份字段覆盖本地
-/// - 备份中新 id：插入并保留该 id
+/// - 本地无此 id：按备份 id 插入
+/// - 本地同 id 且同 created_at：用备份字段覆盖
+/// - 本地同 id 但 created_at 不同：保留本地，备份条分配新 id 插入（不做内容去重）
 /// - 本地有、备份无的条目：保留
 /// - 合并后同步 AUTOINCREMENT 序列，避免后续自增 id 冲突
 fn merge_notes_and_replace_settings(
@@ -96,20 +97,60 @@ fn merge_notes_and_replace_settings(
         let conn = state.db.lock().unwrap();
         let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
 
+        let mut max_id: i64 = tx
+            .query_row("SELECT COALESCE(MAX(id), 0) FROM notes", [], |row| row.get(0))
+            .map_err(|e| e.to_string())?;
+
         for note in notes {
+            let local_created_at: Option<i64> = tx
+                .query_row(
+                    "SELECT created_at FROM notes WHERE id = ?1",
+                    params![note.id],
+                    |row| row.get(0),
+                )
+                .ok();
+
+            let insert_id = match local_created_at {
+                None => {
+                    if note.id > max_id {
+                        max_id = note.id;
+                    }
+                    note.id
+                }
+                Some(created_at) if created_at == note.created_at => {
+                    tx.execute(
+                        "
+                        UPDATE notes SET
+                            content = ?1,
+                            sort_order = ?2,
+                            is_sensitive = ?3,
+                            remark = ?4
+                        WHERE id = ?5
+                        ",
+                        params![
+                            note.content,
+                            note.sort_order,
+                            note.is_sensitive as i32,
+                            note.remark,
+                            note.id,
+                        ],
+                    )
+                    .map_err(|e| e.to_string())?;
+                    continue;
+                }
+                Some(_) => {
+                    max_id += 1;
+                    max_id
+                }
+            };
+
             tx.execute(
                 "
                 INSERT INTO notes (id, content, created_at, sort_order, is_sensitive, remark)
                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)
-                ON CONFLICT(id) DO UPDATE SET
-                    content = excluded.content,
-                    created_at = excluded.created_at,
-                    sort_order = excluded.sort_order,
-                    is_sensitive = excluded.is_sensitive,
-                    remark = excluded.remark
                 ",
                 params![
-                    note.id,
+                    insert_id,
                     note.content,
                     note.created_at,
                     note.sort_order,
@@ -120,9 +161,6 @@ fn merge_notes_and_replace_settings(
             .map_err(|e| e.to_string())?;
         }
 
-        let max_id: i64 = tx
-            .query_row("SELECT COALESCE(MAX(id), 0) FROM notes", [], |row| row.get(0))
-            .map_err(|e| e.to_string())?;
         tx.execute("DELETE FROM sqlite_sequence WHERE name = 'notes'", [])
             .map_err(|e| e.to_string())?;
         if max_id > 0 {
@@ -234,7 +272,15 @@ mod tests {
         assert!(exported.notes.iter().any(|n| n.id == beta.id));
 
         db::add_note(&state, "gamma", "", 20).unwrap();
-        db::update_note(&state, beta.id, "beta-local", "local-remark", false).unwrap();
+        // 同 id 同 created_at 才覆盖：只改内容/备注，不动 created_at
+        {
+            let conn = state.db.lock().unwrap();
+            conn.execute(
+                "UPDATE notes SET content = ?1, remark = ?2 WHERE id = ?3",
+                rusqlite::params!["beta-local", "local-remark", beta.id],
+            )
+            .unwrap();
+        }
         db::save_settings(&state, &AppConfig::default()).unwrap();
 
         let backup = read_backup_file(&json_path).unwrap();
@@ -262,6 +308,47 @@ mod tests {
 
         let _ = fs::remove_file(db_path);
         let _ = fs::remove_file(json_path);
+    }
+
+    #[test]
+    fn import_same_id_different_created_at_keeps_local_and_inserts_new() {
+        let (db_path, _json_path) = temp_paths();
+        let state = AppState::new(db_path.clone()).unwrap();
+
+        let local = db::add_note(&state, "local-version", "local-remark", 20).unwrap();
+        let backup = BackupFile {
+            exported_at: 1,
+            notes: vec![BackupNote {
+                id: local.id,
+                content: "backup-version".into(),
+                created_at: local.created_at + 999,
+                sort_order: 1,
+                is_sensitive: true,
+                remark: "backup-remark".into(),
+            }],
+            settings: AppConfig::default(),
+        };
+        apply_backup(&state, backup).unwrap();
+
+        let notes = db::list_notes(&state).unwrap();
+        assert_eq!(notes.len(), 2);
+
+        let local_after = notes.iter().find(|n| n.id == local.id).unwrap();
+        assert_eq!(local_after.content, "local-version");
+        assert_eq!(local_after.remark, "local-remark");
+        assert_eq!(local_after.created_at, local.created_at);
+
+        let imported = notes.iter().find(|n| n.id != local.id).unwrap();
+        assert_eq!(imported.content, "backup-version");
+        assert_eq!(imported.remark, "backup-remark");
+        assert_eq!(imported.created_at, local.created_at + 999);
+        assert!(imported.is_sensitive);
+        assert!(imported.id > local.id);
+
+        let added = db::add_note(&state, "after-import", "", 20).unwrap();
+        assert!(added.id > imported.id);
+
+        let _ = fs::remove_file(db_path);
     }
 
     #[test]

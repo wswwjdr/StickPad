@@ -146,10 +146,13 @@ export function SettingsPage({
       if (!filePath) {
         return;
       }
-      const confirmed = await ask("将合并备份中的便贴，是否继续？", {
-        title: "导入数据",
-        kind: "warning",
-      });
+      const confirmed = await ask(
+        "将按 id + 创建时间合并便贴（同条覆盖，冲突则保留双方），并替换本机设置，是否继续？",
+        {
+          title: "导入数据",
+          kind: "warning",
+        },
+      );
       if (!confirmed) {
         return;
       }
