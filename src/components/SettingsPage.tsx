@@ -147,7 +147,7 @@ export function SettingsPage({
         return;
       }
       const confirmed = await ask(
-        "将按 id + 创建时间合并便贴（同条覆盖，冲突则保留双方），并替换本机设置，是否继续？",
+        "将按 id 合并分组，再按 id + 创建时间合并便贴（同条覆盖，冲突则保留双方），并替换本机设置，是否继续？",
         {
           title: "导入数据",
           kind: "warning",

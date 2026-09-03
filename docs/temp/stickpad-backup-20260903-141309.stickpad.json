@@ -1,0 +1,278 @@
+{
+  "exported_at": 1788415992030,
+  "groups": [
+    {
+      "id": 1,
+      "name": "提示词",
+      "sort_order": 1
+    },
+    {
+      "id": 2,
+      "name": "wwj",
+      "sort_order": 2
+    },
+    {
+      "id": 3,
+      "name": "开发",
+      "sort_order": 3
+    },
+    {
+      "id": 4,
+      "name": "work",
+      "sort_order": 4
+    }
+  ],
+  "notes": [
+    {
+      "id": 11,
+      "content": "不要直接改，问我你不确定的、想知道的所有细节",
+      "created_at": 1788415940293,
+      "sort_order": 1,
+      "is_sensitive": false,
+      "remark": "",
+      "group_id": 1
+    },
+    {
+      "id": 20,
+      "content": "wswwjdr1005pc",
+      "created_at": 1788415064863,
+      "sort_order": 2,
+      "is_sensitive": true,
+      "remark": "锁屏",
+      "group_id": 2
+    },
+    {
+      "id": 2,
+      "content": "项目未上线，不用考虑兼容旧架构、旧代码、历史数据",
+      "created_at": 1788414834378,
+      "sort_order": 3,
+      "is_sensitive": false,
+      "remark": "",
+      "group_id": 1
+    },
+    {
+      "id": 25,
+      "content": "以上每一点，跟我一个一个的确认，如果我说修改，那就立刻修改，修改完再确认下一个。如果我说跳过，那就确认下一个",
+      "created_at": 1788414998246,
+      "sort_order": 5,
+      "is_sensitive": false,
+      "remark": "渐进式提示词",
+      "group_id": 1
+    },
+    {
+      "id": 4,
+      "content": "cd backend;.venv\\Scripts\\activate;uvicorn app.main:app --reload --host 127.0.0.1 --port 8001",
+      "created_at": 1788414884656,
+      "sort_order": 6,
+      "is_sensitive": false,
+      "remark": "",
+      "group_id": 3
+    },
+    {
+      "id": 23,
+      "content": "该项目未上线，不需要考虑兼容旧代码旧框架，直接从零重构",
+      "created_at": 1788415919722,
+      "sort_order": 7,
+      "is_sensitive": false,
+      "remark": "",
+      "group_id": 1
+    },
+    {
+      "id": 5,
+      "content": "cd frontend;npm run dev",
+      "created_at": 1788414891640,
+      "sort_order": 8,
+      "is_sensitive": false,
+      "remark": "",
+      "group_id": 3
+    },
+    {
+      "id": 24,
+      "content": "wswwjdr1005m720q",
+      "created_at": 1788414896332,
+      "sort_order": 9,
+      "is_sensitive": true,
+      "remark": "m720q",
+      "group_id": 2
+    },
+    {
+      "id": 6,
+      "content": "http://127.0.0.1:5173",
+      "created_at": 1788415004345,
+      "sort_order": 10,
+      "is_sensitive": false,
+      "remark": "",
+      "group_id": 3
+    },
+    {
+      "id": 22,
+      "content": "作为顶级团队，审查/找茬 我的后端项目，通过提问我来确认改不改，一个提问解决一个问题，一个一个来",
+      "created_at": 1788414861379,
+      "sort_order": 11,
+      "is_sensitive": false,
+      "remark": "",
+      "group_id": 1
+    },
+    {
+      "id": 1,
+      "content": "TY_1qaz2wsx",
+      "created_at": 1788414993512,
+      "sort_order": 12,
+      "is_sensitive": true,
+      "remark": "139密码",
+      "group_id": 4
+    },
+    {
+      "id": 7,
+      "content": "Taiyusoft.com",
+      "created_at": 1788414984236,
+      "sort_order": 14,
+      "is_sensitive": true,
+      "remark": "235密码",
+      "group_id": 4
+    },
+    {
+      "id": 27,
+      "content": "1342763137@qq.com",
+      "created_at": 1784970357267,
+      "sort_order": 15,
+      "is_sensitive": false,
+      "remark": "主邮箱",
+      "group_id": null
+    },
+    {
+      "id": 8,
+      "content": "1342763137@qq.com",
+      "created_at": 1782712340710,
+      "sort_order": 16,
+      "is_sensitive": true,
+      "remark": "",
+      "group_id": null
+    },
+    {
+      "id": 28,
+      "content": "wswwjdr1005",
+      "created_at": 1785048093181,
+      "sort_order": 17,
+      "is_sensitive": true,
+      "remark": "主密码",
+      "group_id": null
+    },
+    {
+      "id": 9,
+      "content": "13170057571",
+      "created_at": 1788415972127,
+      "sort_order": 18,
+      "is_sensitive": true,
+      "remark": "",
+      "group_id": 2
+    },
+    {
+      "id": 29,
+      "content": "Wswwjdr1005",
+      "created_at": 1788414954034,
+      "sort_order": 19,
+      "is_sensitive": true,
+      "remark": "主密码，首字母大写",
+      "group_id": 2
+    },
+    {
+      "id": 10,
+      "content": "wswwjdr1005",
+      "created_at": 1782712304366,
+      "sort_order": 20,
+      "is_sensitive": true,
+      "remark": "",
+      "group_id": null
+    },
+    {
+      "id": 30,
+      "content": "http://localhost:5173",
+      "created_at": 1788414943011,
+      "sort_order": 21,
+      "is_sensitive": false,
+      "remark": "",
+      "group_id": 3
+    },
+    {
+      "id": 31,
+      "content": "cd web; pnpm dev",
+      "created_at": 1788414938161,
+      "sort_order": 22,
+      "is_sensitive": false,
+      "remark": "启动前端",
+      "group_id": 3
+    },
+    {
+      "id": 12,
+      "content": "cd server;mvn spring-boot:run",
+      "created_at": 1788414934396,
+      "sort_order": 23,
+      "is_sensitive": false,
+      "remark": "启动 java",
+      "group_id": 3
+    },
+    {
+      "id": 13,
+      "content": "cd python-service;.\\.venv\\Scripts\\activate;python worker.py",
+      "created_at": 1788414930528,
+      "sort_order": 24,
+      "is_sensitive": false,
+      "remark": "启动python服务",
+      "group_id": 3
+    },
+    {
+      "id": 14,
+      "content": "cd server;mvn clean package -DskipTests",
+      "created_at": 1788414921312,
+      "sort_order": 25,
+      "is_sensitive": false,
+      "remark": "打包 java",
+      "group_id": 3
+    },
+    {
+      "id": 15,
+      "content": "pnpm build",
+      "created_at": 1788414917359,
+      "sort_order": 26,
+      "is_sensitive": false,
+      "remark": "前台打包",
+      "group_id": 3
+    },
+    {
+      "id": 16,
+      "content": "npm run tauri dev",
+      "created_at": 1788414911728,
+      "sort_order": 27,
+      "is_sensitive": false,
+      "remark": "exe 开发环境",
+      "group_id": 3
+    },
+    {
+      "id": 17,
+      "content": "npm run tauri build",
+      "created_at": 1788414906277,
+      "sort_order": 28,
+      "is_sensitive": false,
+      "remark": "打包exe",
+      "group_id": 3
+    },
+    {
+      "id": 18,
+      "content": "http://localhost:3000",
+      "created_at": 1788414902310,
+      "sort_order": 29,
+      "is_sensitive": false,
+      "remark": "",
+      "group_id": 3
+    }
+  ],
+  "settings": {
+    "max_items": 50,
+    "window_width": 480.0,
+    "window_height": 800.0,
+    "window_opacity": 1.0,
+    "dock_opacity": 0.5,
+    "theme": "paper"
+  }
+}

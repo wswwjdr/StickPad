@@ -1,18 +1,20 @@
 import { AnimatePresence, motion } from "framer-motion";
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { copyNote } from "../api/notes";
-import type { Note } from "../types";
+import type { Group, Note } from "../types";
 import { maskSensitiveContent } from "../utils/maskContent";
 
 interface NoteItemProps {
   note: Note;
   index: number;
   total: number;
+  groups: Group[];
   onUpdate: (
     id: number,
     content: string,
     remark: string,
     isSensitive: boolean,
+    groupId: number | null,
   ) => Promise<void>;
   onDelete: (id: number) => void;
   onMoveUp: (id: number) => void;
@@ -24,6 +26,7 @@ export function NoteItem({
   note,
   index,
   total,
+  groups,
   onUpdate,
   onDelete,
   onMoveUp,
@@ -35,6 +38,7 @@ export function NoteItem({
   const [draft, setDraft] = useState(note.content);
   const [remarkDraft, setRemarkDraft] = useState(note.remark);
   const [sensitiveDraft, setSensitiveDraft] = useState(note.is_sensitive);
+  const [groupDraft, setGroupDraft] = useState<number | null>(note.group_id);
   const [saving, setSaving] = useState(false);
   const [positionEditing, setPositionEditing] = useState(false);
   const [positionDraft, setPositionDraft] = useState(String(index));
@@ -48,8 +52,9 @@ export function NoteItem({
       setDraft(note.content);
       setRemarkDraft(note.remark);
       setSensitiveDraft(note.is_sensitive);
+      setGroupDraft(note.group_id);
     }
-  }, [note.content, note.remark, note.is_sensitive, editing]);
+  }, [note.content, note.remark, note.is_sensitive, note.group_id, editing]);
 
   useEffect(() => {
     if (!positionEditing) {
@@ -84,6 +89,7 @@ export function NoteItem({
     setDraft(note.content);
     setRemarkDraft(note.remark);
     setSensitiveDraft(note.is_sensitive);
+    setGroupDraft(note.group_id);
     setEditing(false);
   };
 
@@ -100,7 +106,8 @@ export function NoteItem({
     if (
       trimmed === note.content &&
       trimmedRemark === note.remark &&
-      sensitiveDraft === note.is_sensitive
+      sensitiveDraft === note.is_sensitive &&
+      groupDraft === note.group_id
     ) {
       setEditing(false);
       return;
@@ -108,12 +115,13 @@ export function NoteItem({
     committingRef.current = true;
     setSaving(true);
     try {
-      await onUpdate(note.id, trimmed, trimmedRemark, sensitiveDraft);
+      await onUpdate(note.id, trimmed, trimmedRemark, sensitiveDraft, groupDraft);
       setEditing(false);
     } catch {
       setDraft(note.content);
       setRemarkDraft(note.remark);
       setSensitiveDraft(note.is_sensitive);
+      setGroupDraft(note.group_id);
       setEditing(false);
     } finally {
       committingRef.current = false;
@@ -287,6 +295,26 @@ export function NoteItem({
               onKeyDown={handleEditKeyDown}
               onBlur={handleEditBlur}
             />
+            <label className="note-item__group-label">
+              <span className="note-item__group-caption">分组</span>
+              <select
+                className="note-item__group-select"
+                value={groupDraft ?? ""}
+                disabled={saving}
+                onChange={(e) => {
+                  const value = e.target.value;
+                  setGroupDraft(value === "" ? null : Number(value));
+                }}
+                onBlur={handleEditBlur}
+              >
+                <option value="">无分组</option>
+                {groups.map((group) => (
+                  <option key={group.id} value={group.id}>
+                    {group.name}
+                  </option>
+                ))}
+              </select>
+            </label>
             <div className="note-item__edit-footer">
               <label
                 className="note-item__sensitive"

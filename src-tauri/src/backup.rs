@@ -2,10 +2,18 @@ use crate::config::{self, AppConfig};
 use crate::db::{self, AppState};
 use rusqlite::params;
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use std::fs::File;
 use std::io::{BufReader, BufWriter};
 use std::path::Path;
 use tauri::{AppHandle, Manager};
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct BackupGroup {
+    pub id: i64,
+    pub name: String,
+    pub sort_order: i64,
+}
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct BackupNote {
@@ -17,11 +25,15 @@ pub struct BackupNote {
     pub is_sensitive: bool,
     #[serde(default)]
     pub remark: String,
+    #[serde(default)]
+    pub group_id: Option<i64>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct BackupFile {
     pub exported_at: i64,
+    #[serde(default)]
+    pub groups: Vec<BackupGroup>,
     pub notes: Vec<BackupNote>,
     pub settings: AppConfig,
 }
@@ -44,10 +56,19 @@ fn clamp_settings(cfg: AppConfig) -> AppConfig {
     }
 }
 
-/// 从当前数据库组装备份结构（notes 含 id，settings 完整写入）。
+/// 从当前数据库组装备份结构（groups + notes 含 id，settings 完整写入）。
 pub fn build_backup(state: &AppState) -> Result<BackupFile, String> {
+    let group_rows = db::list_groups_for_backup(state).map_err(|e| e.to_string())?;
     let rows = db::list_notes_for_backup(state).map_err(|e| e.to_string())?;
     let settings = db::get_settings(state).map_err(|e| e.to_string())?;
+    let groups = group_rows
+        .into_iter()
+        .map(|row| BackupGroup {
+            id: row.id,
+            name: row.name,
+            sort_order: row.sort_order,
+        })
+        .collect();
     let notes = rows
         .into_iter()
         .map(|row| BackupNote {
@@ -57,11 +78,13 @@ pub fn build_backup(state: &AppState) -> Result<BackupFile, String> {
             sort_order: row.sort_order,
             is_sensitive: row.is_sensitive,
             remark: row.remark,
+            group_id: row.group_id,
         })
         .collect();
 
     Ok(BackupFile {
         exported_at: now_ms(),
+        groups,
         notes,
         settings,
     })
@@ -81,21 +104,128 @@ pub fn read_backup_file(path: &Path) -> Result<BackupFile, String> {
     serde_json::from_reader(reader).map_err(|_| "备份文件格式无效".to_string())
 }
 
-/// 按 (id, created_at) 合并便贴并覆盖 settings。
+/// 合并分组：同 id 覆盖 name/sort_order；本地独有保留；名称冲突时为新插入项加后缀。
+fn merge_groups(
+    tx: &rusqlite::Transaction<'_>,
+    groups: &[BackupGroup],
+) -> Result<std::collections::HashMap<i64, i64>, String> {
+    let mut id_map = std::collections::HashMap::new();
+    let mut max_id: i64 = tx
+        .query_row("SELECT COALESCE(MAX(id), 0) FROM groups", [], |row| row.get(0))
+        .map_err(|e| e.to_string())?;
+
+    for group in groups {
+        let local_exists: bool = tx
+            .query_row(
+                "SELECT 1 FROM groups WHERE id = ?1",
+                params![group.id],
+                |_| Ok(()),
+            )
+            .is_ok();
+
+        if local_exists {
+            // 同 id：直接覆盖；若名称与其它组冲突则加后缀
+            let final_name = unique_group_name(tx, &group.name, Some(group.id))?;
+            tx.execute(
+                "UPDATE groups SET name = ?1, sort_order = ?2 WHERE id = ?3",
+                params![final_name, group.sort_order, group.id],
+            )
+            .map_err(|e| e.to_string())?;
+            id_map.insert(group.id, group.id);
+            continue;
+        }
+
+        if group.id > max_id {
+            max_id = group.id;
+        }
+        let final_name = unique_group_name(tx, &group.name, None)?;
+        tx.execute(
+            "INSERT INTO groups (id, name, sort_order) VALUES (?1, ?2, ?3)",
+            params![group.id, final_name, group.sort_order],
+        )
+        .map_err(|e| e.to_string())?;
+        id_map.insert(group.id, group.id);
+    }
+
+    db::sync_groups_sequence(tx, max_id).map_err(|e| e.to_string())?;
+    Ok(id_map)
+}
+
+/// 生成在 groups 表中唯一的名称；`exclude_id` 为更新自身时忽略的 id。
+fn unique_group_name(
+    tx: &rusqlite::Transaction<'_>,
+    name: &str,
+    exclude_id: Option<i64>,
+) -> Result<String, String> {
+    let name_taken = |candidate: &str| -> Result<bool, String> {
+        let taken = match exclude_id {
+            Some(id) => tx
+                .query_row(
+                    "SELECT 1 FROM groups WHERE name = ?1 AND id != ?2 LIMIT 1",
+                    params![candidate, id],
+                    |_| Ok(()),
+                )
+                .is_ok(),
+            None => tx
+                .query_row(
+                    "SELECT 1 FROM groups WHERE name = ?1 LIMIT 1",
+                    params![candidate],
+                    |_| Ok(()),
+                )
+                .is_ok(),
+        };
+        Ok(taken)
+    };
+
+    let mut candidate = name.to_string();
+    let mut suffix = 2;
+    while name_taken(&candidate)? {
+        candidate = format!("{name} ({suffix})");
+        suffix += 1;
+    }
+    Ok(candidate)
+}
+
+/// 按 (id, created_at) 合并便贴并覆盖 settings；先合并 groups。
 ///
 /// - 本地无此 id：按备份 id 插入
 /// - 本地同 id 且同 created_at：用备份字段覆盖
 /// - 本地同 id 但 created_at 不同：保留本地，备份条分配新 id 插入（不做内容去重）
 /// - 本地有、备份无的条目：保留
+/// - 无效 group_id 落为 NULL；备份分组 id 经映射写入
 /// - 合并后同步 AUTOINCREMENT 序列，避免后续自增 id 冲突
 fn merge_notes_and_replace_settings(
     state: &AppState,
+    groups: &[BackupGroup],
     notes: &[BackupNote],
     cfg: &AppConfig,
 ) -> Result<(), String> {
     {
         let conn = state.db.lock().unwrap();
         let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+
+        let group_id_map = merge_groups(&tx, groups)?;
+        let valid_group_ids: HashSet<i64> = {
+            let mut stmt = tx
+                .prepare("SELECT id FROM groups")
+                .map_err(|e| e.to_string())?;
+            let ids = stmt
+                .query_map([], |row| row.get(0))
+                .map_err(|e| e.to_string())?
+                .collect::<Result<HashSet<_>, _>>()
+                .map_err(|e| e.to_string())?;
+            ids
+        };
+
+        let resolve_group_id = |raw: Option<i64>| -> Option<i64> {
+            let gid = raw?;
+            let mapped = group_id_map.get(&gid).copied().unwrap_or(gid);
+            if valid_group_ids.contains(&mapped) {
+                Some(mapped)
+            } else {
+                None
+            }
+        };
 
         let mut max_id: i64 = tx
             .query_row("SELECT COALESCE(MAX(id), 0) FROM notes", [], |row| row.get(0))
@@ -109,6 +239,8 @@ fn merge_notes_and_replace_settings(
                     |row| row.get(0),
                 )
                 .ok();
+
+            let resolved_group_id = resolve_group_id(note.group_id);
 
             let insert_id = match local_created_at {
                 None => {
@@ -124,14 +256,16 @@ fn merge_notes_and_replace_settings(
                             content = ?1,
                             sort_order = ?2,
                             is_sensitive = ?3,
-                            remark = ?4
-                        WHERE id = ?5
+                            remark = ?4,
+                            group_id = ?5
+                        WHERE id = ?6
                         ",
                         params![
                             note.content,
                             note.sort_order,
                             note.is_sensitive as i32,
                             note.remark,
+                            resolved_group_id,
                             note.id,
                         ],
                     )
@@ -146,8 +280,8 @@ fn merge_notes_and_replace_settings(
 
             tx.execute(
                 "
-                INSERT INTO notes (id, content, created_at, sort_order, is_sensitive, remark)
-                VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+                INSERT INTO notes (id, content, created_at, sort_order, is_sensitive, remark, group_id)
+                VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
                 ",
                 params![
                     insert_id,
@@ -156,6 +290,7 @@ fn merge_notes_and_replace_settings(
                     note.sort_order,
                     note.is_sensitive as i32,
                     note.remark,
+                    resolved_group_id,
                 ],
             )
             .map_err(|e| e.to_string())?;
@@ -193,10 +328,10 @@ fn merge_notes_and_replace_settings(
     db::trim_notes_to_limit(state, cfg.max_items).map_err(|e| e.to_string())
 }
 
-/// 应用备份：合并 notes、覆盖 settings，返回 clamp 后的配置。
+/// 应用备份：合并 groups / notes、覆盖 settings，返回 clamp 后的配置。
 pub fn apply_backup(state: &AppState, backup: BackupFile) -> Result<AppConfig, String> {
     let cfg = clamp_settings(backup.settings);
-    merge_notes_and_replace_settings(state, &backup.notes, &cfg)?;
+    merge_notes_and_replace_settings(state, &backup.groups, &backup.notes, &cfg)?;
     Ok(cfg)
 }
 
@@ -249,8 +384,8 @@ mod tests {
         let (db_path, json_path) = temp_paths();
         let state = AppState::new(db_path.clone()).unwrap();
 
-        let alpha = db::add_note(&state, "alpha", "", 20).unwrap();
-        let beta = db::add_note(&state, "beta", "", 20).unwrap();
+        let alpha = db::add_note(&state, "alpha", "", 20, None).unwrap();
+        let beta = db::add_note(&state, "beta", "", 20, None).unwrap();
         db::save_settings(
             &state,
             &AppConfig {
@@ -271,7 +406,7 @@ mod tests {
         assert!(exported.notes.iter().any(|n| n.id == alpha.id));
         assert!(exported.notes.iter().any(|n| n.id == beta.id));
 
-        db::add_note(&state, "gamma", "", 20).unwrap();
+        db::add_note(&state, "gamma", "", 20, None).unwrap();
         // 同 id 同 created_at 才覆盖：只改内容/备注，不动 created_at
         {
             let conn = state.db.lock().unwrap();
@@ -315,9 +450,10 @@ mod tests {
         let (db_path, _json_path) = temp_paths();
         let state = AppState::new(db_path.clone()).unwrap();
 
-        let local = db::add_note(&state, "local-version", "local-remark", 20).unwrap();
+        let local = db::add_note(&state, "local-version", "local-remark", 20, None).unwrap();
         let backup = BackupFile {
             exported_at: 1,
+            groups: vec![],
             notes: vec![BackupNote {
                 id: local.id,
                 content: "backup-version".into(),
@@ -325,6 +461,7 @@ mod tests {
                 sort_order: 1,
                 is_sensitive: true,
                 remark: "backup-remark".into(),
+                group_id: None,
             }],
             settings: AppConfig::default(),
         };
@@ -345,7 +482,7 @@ mod tests {
         assert!(imported.is_sensitive);
         assert!(imported.id > local.id);
 
-        let added = db::add_note(&state, "after-import", "", 20).unwrap();
+        let added = db::add_note(&state, "after-import", "", 20, None).unwrap();
         assert!(added.id > imported.id);
 
         let _ = fs::remove_file(db_path);
@@ -356,7 +493,7 @@ mod tests {
         let (db_path, json_path) = temp_paths();
         let state = AppState::new(db_path.clone()).unwrap();
 
-        let local = db::add_note(&state, "local-only", "", 20).unwrap();
+        let local = db::add_note(&state, "local-only", "", 20, None).unwrap();
         export_to_path(&state, json_path.to_str().unwrap()).unwrap();
 
         let mut backup = read_backup_file(&json_path).unwrap();
@@ -367,6 +504,7 @@ mod tests {
             sort_order: 99,
             is_sensitive: false,
             remark: "r".into(),
+            group_id: None,
         });
         apply_backup(&state, backup).unwrap();
 
@@ -377,9 +515,97 @@ mod tests {
             .iter()
             .any(|n| n.id == local.id + 100 && n.content == "from-backup"));
 
-        let added = db::add_note(&state, "after-import", "", 20).unwrap();
+        let added = db::add_note(&state, "after-import", "", 20, None).unwrap();
         assert!(added.id > local.id + 100);
 
+        let _ = fs::remove_file(db_path);
+        let _ = fs::remove_file(json_path);
+    }
+
+    #[test]
+    fn import_merges_groups_and_note_group_id() {
+        let (db_path, _json_path) = temp_paths();
+        let state = AppState::new(db_path.clone()).unwrap();
+
+        let local_group = db::add_group(&state, "本地组").unwrap();
+        let local_note =
+            db::add_note(&state, "local-note", "", 20, Some(local_group.id)).unwrap();
+
+        let backup = BackupFile {
+            exported_at: 1,
+            groups: vec![
+                BackupGroup {
+                    id: 10,
+                    name: "备份组".into(),
+                    sort_order: 1,
+                },
+                BackupGroup {
+                    id: local_group.id,
+                    name: "本地组-覆盖".into(),
+                    sort_order: 2,
+                },
+            ],
+            notes: vec![BackupNote {
+                id: 50,
+                content: "backup-note".into(),
+                created_at: 1,
+                sort_order: 1,
+                is_sensitive: false,
+                remark: "".into(),
+                group_id: Some(10),
+            }],
+            settings: AppConfig::default(),
+        };
+        apply_backup(&state, backup).unwrap();
+
+        let groups = db::list_groups(&state).unwrap();
+        assert!(groups.iter().any(|g| g.id == local_group.id && g.name == "本地组-覆盖"));
+        assert!(groups.iter().any(|g| g.id == 10 && g.name == "备份组"));
+
+        let notes = db::list_notes(&state).unwrap();
+        assert!(notes
+            .iter()
+            .any(|n| n.id == local_note.id && n.group_id == Some(local_group.id)));
+        let imported = notes.iter().find(|n| n.content == "backup-note").unwrap();
+        assert_eq!(imported.group_id, Some(10));
+
+        let _ = fs::remove_file(db_path);
+    }
+
+    #[test]
+    fn old_backup_without_groups_imports() {
+        let (db_path, json_path) = temp_paths();
+        let state = AppState::new(db_path.clone()).unwrap();
+        fs::write(
+            &json_path,
+            r#"{
+              "exported_at": 1,
+              "notes": [
+                {
+                  "id": 1,
+                  "content": "legacy",
+                  "created_at": 1,
+                  "sort_order": 1
+                }
+              ],
+              "settings": {
+                "max_items": 20,
+                "window_width": 360.0,
+                "window_height": 480.0,
+                "window_opacity": 0.92,
+                "dock_opacity": 0.55,
+                "theme": "paper"
+              }
+            }"#,
+        )
+        .unwrap();
+        let backup = read_backup_file(&json_path).unwrap();
+        assert!(backup.groups.is_empty());
+        apply_backup(&state, backup).unwrap();
+        let notes = db::list_notes(&state).unwrap();
+        assert_eq!(notes.len(), 1);
+        assert_eq!(notes[0].content, "legacy");
+        assert_eq!(notes[0].group_id, None);
         let _ = fs::remove_file(db_path);
         let _ = fs::remove_file(json_path);
     }

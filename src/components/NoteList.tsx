@@ -1,15 +1,17 @@
 import { AnimatePresence } from "framer-motion";
-import type { Note } from "../types";
+import type { Group, Note } from "../types";
 import { NoteItem } from "./NoteItem";
 
 interface NoteListProps {
   notes: Note[];
+  groups: Group[];
   loading: boolean;
   onUpdate: (
     id: number,
     content: string,
     remark: string,
     isSensitive: boolean,
+    groupId: number | null,
   ) => Promise<void>;
   onDelete: (id: number) => void;
   onMoveUp: (id: number) => void;
@@ -19,6 +21,7 @@ interface NoteListProps {
 
 export function NoteList({
   notes,
+  groups,
   loading,
   onUpdate,
   onDelete,
@@ -48,6 +51,7 @@ export function NoteList({
             note={note}
             index={i + 1}
             total={notes.length}
+            groups={groups}
             onUpdate={onUpdate}
             onDelete={onDelete}
             onMoveUp={onMoveUp}

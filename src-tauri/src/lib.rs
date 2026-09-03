@@ -3,8 +3,9 @@ mod config;
 mod db;
 mod dock;
 
-use db::{AppState, Note};
+use db::{AppState, Group, Note, NoteGroupScope};
 use dock::DockViewState;
+use serde::Deserialize;
 use tauri::{
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
@@ -84,6 +85,7 @@ fn add_note(
     state: tauri::State<AppState>,
     content: String,
     remark: String,
+    group_id: Option<i64>,
 ) -> Result<Note, String> {
     let content = content.trim();
     if content.is_empty() {
@@ -93,7 +95,13 @@ fn add_note(
     let max_items = db::get_settings(&state)
         .map(|cfg| cfg.max_items)
         .unwrap_or(config::DEFAULT_MAX_ITEMS);
-    db::add_note(&state, content, remark, max_items).map_err(|e| e.to_string())
+    db::add_note(&state, content, remark, max_items, group_id).map_err(|e| {
+        if matches!(e, rusqlite::Error::QueryReturnedNoRows) {
+            "分组不存在".into()
+        } else {
+            e.to_string()
+        }
+    })
 }
 
 #[tauri::command]
@@ -103,6 +111,7 @@ fn update_note(
     content: String,
     remark: String,
     is_sensitive: bool,
+    group_id: Option<i64>,
 ) -> Result<Note, String> {
     let content = content.trim();
     if content.is_empty() {
@@ -112,7 +121,13 @@ fn update_note(
     if db::note_with_content_exists(&state, content, Some(id)).map_err(|e| e.to_string())? {
         return Err("内容已存在".into());
     }
-    db::update_note(&state, id, content, remark, is_sensitive).map_err(|e| e.to_string())
+    db::update_note(&state, id, content, remark, is_sensitive, group_id).map_err(|e| {
+        if matches!(e, rusqlite::Error::QueryReturnedNoRows) {
+            "笔记或分组不存在".into()
+        } else {
+            e.to_string()
+        }
+    })
 }
 
 #[tauri::command]
@@ -128,14 +143,39 @@ async fn copy_note(app: tauri::AppHandle, content: String) -> Result<(), String>
         .map_err(|e| e.to_string())
 }
 
-#[tauri::command]
-fn move_note_up(state: tauri::State<AppState>, id: i64) -> Result<Vec<Note>, String> {
-    db::move_note_up(&state, id).map_err(|e| e.to_string())
+/// 前端传入的排序过滤：省略/`"all"` = 全部；`"ungrouped"` = 未分组；数字 = 分组 id。
+#[derive(Debug, Deserialize)]
+#[serde(untagged)]
+enum GroupFilterArg {
+    Name(String),
+    GroupId(i64),
+}
+
+fn parse_group_scope(group_filter: Option<GroupFilterArg>) -> NoteGroupScope {
+    match group_filter {
+        None => NoteGroupScope::All,
+        Some(GroupFilterArg::GroupId(id)) => NoteGroupScope::Group(id),
+        Some(GroupFilterArg::Name(name)) if name == "ungrouped" => NoteGroupScope::Ungrouped,
+        Some(GroupFilterArg::Name(_)) => NoteGroupScope::All,
+    }
 }
 
 #[tauri::command]
-fn move_note_down(state: tauri::State<AppState>, id: i64) -> Result<Vec<Note>, String> {
-    db::move_note_down(&state, id).map_err(|e| e.to_string())
+fn move_note_up(
+    state: tauri::State<AppState>,
+    id: i64,
+    group_filter: Option<GroupFilterArg>,
+) -> Result<Vec<Note>, String> {
+    db::move_note_up(&state, id, parse_group_scope(group_filter)).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn move_note_down(
+    state: tauri::State<AppState>,
+    id: i64,
+    group_filter: Option<GroupFilterArg>,
+) -> Result<Vec<Note>, String> {
+    db::move_note_down(&state, id, parse_group_scope(group_filter)).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -143,8 +183,64 @@ fn move_note_to_position(
     state: tauri::State<AppState>,
     id: i64,
     position: i64,
+    group_filter: Option<GroupFilterArg>,
 ) -> Result<Vec<Note>, String> {
-    db::move_note_to_position(&state, id, position).map_err(|e| e.to_string())
+    db::move_note_to_position(&state, id, position, parse_group_scope(group_filter))
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn list_groups(state: tauri::State<AppState>) -> Result<Vec<Group>, String> {
+    db::list_groups(&state).map_err(|e| e.to_string())
+}
+
+/// 将 rusqlite 错误映射为用户可读文案；唯一约束冲突单独提示。
+fn map_group_write_error(e: rusqlite::Error, missing: &str) -> String {
+    match &e {
+        rusqlite::Error::QueryReturnedNoRows => missing.into(),
+        rusqlite::Error::SqliteFailure(err, _)
+            if err.code == rusqlite::ErrorCode::ConstraintViolation =>
+        {
+            "分组名称已存在".into()
+        }
+        _ => e.to_string(),
+    }
+}
+
+/// 新建分组；名称 trim 后非空且唯一。
+#[tauri::command]
+fn add_group(state: tauri::State<AppState>, name: String) -> Result<Group, String> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err("分组名称不能为空".into());
+    }
+    db::add_group(&state, name).map_err(|e| map_group_write_error(e, "分组不存在"))
+}
+
+/// 重命名分组；名称 trim 后非空且唯一。
+#[tauri::command]
+fn rename_group(
+    state: tauri::State<AppState>,
+    id: i64,
+    name: String,
+) -> Result<Group, String> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err("分组名称不能为空".into());
+    }
+    db::rename_group(&state, id, name).map_err(|e| map_group_write_error(e, "分组不存在"))
+}
+
+/// 删除分组；所属笔记回退为无分组。
+#[tauri::command]
+fn delete_group(state: tauri::State<AppState>, id: i64) -> Result<(), String> {
+    db::delete_group(&state, id).map_err(|e| {
+        if matches!(e, rusqlite::Error::QueryReturnedNoRows) {
+            "分组不存在".into()
+        } else {
+            e.to_string()
+        }
+    })
 }
 
 #[tauri::command]
@@ -407,6 +503,10 @@ pub fn run() {
             move_note_up,
             move_note_down,
             move_note_to_position,
+            list_groups,
+            add_group,
+            rename_group,
+            delete_group,
             get_config,
             save_settings,
             reset_settings,

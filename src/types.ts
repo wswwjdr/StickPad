@@ -3,7 +3,19 @@ export interface Note {
   content: string;
   is_sensitive: boolean;
   remark: string;
+  group_id: number | null;
 }
+
+export interface Group {
+  id: number;
+  name: string;
+}
+
+/** 列表过滤：全部、未分组，或指定分组 id */
+export type GroupFilter = "all" | "ungrouped" | number;
+
+/** 传给后端排序命令的过滤参数 */
+export type MoveGroupFilter = number | "ungrouped" | null;
 
 export type SnapEdge = "top" | "left" | "right";
 

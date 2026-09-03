@@ -1,13 +1,16 @@
 import { motion } from "framer-motion";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { hideToTray } from "./api/window";
 import { DockIcon } from "./components/DockIcon";
+import { GroupTabs } from "./components/GroupTabs";
 import { InputBar } from "./components/InputBar";
 import { NoteList } from "./components/NoteList";
 import { SettingsPage } from "./components/SettingsPage";
 import { useAppConfig } from "./hooks/useAppConfig";
 import { useDock } from "./hooks/useDock";
+import { useGroups } from "./hooks/useGroups";
 import { useNotes } from "./hooks/useNotes";
+import type { GroupFilter } from "./types";
 import { buildPanelStyle } from "./utils/panelStyle";
 
 type View = "notes" | "settings";
@@ -17,9 +20,18 @@ export default function App() {
   const [hintOpen, setHintOpen] = useState(false);
   const [previewOpacity, setPreviewOpacity] = useState<number | null>(null);
   const [previewDockOpacity, setPreviewDockOpacity] = useState<number | null>(null);
+  const [activeFilter, setActiveFilter] = useState<GroupFilter>("all");
   const { config, save, reset, reload } = useAppConfig();
   const { notes, loading, error, create, update, remove, moveUp, moveDown, moveTo, refresh } =
     useNotes();
+  const {
+    groups,
+    error: groupError,
+    refresh: refreshGroups,
+    create: createGroup,
+    rename: renameGroup,
+    remove: removeGroup,
+  } = useGroups();
   const { dockState, startDrag, expandDock, collapseDock, cancelCollapse } = useDock();
 
   const minimizeWindow = () => {
@@ -50,8 +62,37 @@ export default function App() {
     document.documentElement.dataset.theme = config.theme;
   }, [config.theme]);
 
+  // 当前选中分组被删除后，回退到「全部」
+  useEffect(() => {
+    if (activeFilter === "all" || activeFilter === "ungrouped") {
+      return;
+    }
+    if (!groups.some((g) => g.id === activeFilter)) {
+      setActiveFilter("all");
+    }
+  }, [groups, activeFilter]);
+
+  const filteredNotes = useMemo(() => {
+    if (activeFilter === "all") {
+      return notes;
+    }
+    if (activeFilter === "ungrouped") {
+      return notes.filter((n) => n.group_id === null);
+    }
+    return notes.filter((n) => n.group_id === activeFilter);
+  }, [notes, activeFilter]);
+
+  const groupFilterParam =
+    activeFilter === "all"
+      ? null
+      : activeFilter === "ungrouped"
+        ? "ungrouped"
+        : activeFilter;
+  const panelError = error ?? groupError;
+
   const handleImported = async () => {
     await refresh();
+    await refreshGroups();
     await reload();
   };
 
@@ -72,6 +113,21 @@ export default function App() {
       ...config,
       theme: config.theme === "paper" ? "raycast" : "paper",
     });
+  };
+
+  const handleCreateNote = async (content: string, remark: string) => {
+    const groupId =
+      activeFilter === "all" || activeFilter === "ungrouped" ? null : activeFilter;
+    await create(content, remark, groupId);
+  };
+
+  const handleRenameGroup = async (id: number, name: string) => {
+    await renameGroup(id, name);
+  };
+
+  const handleDeleteGroup = async (id: number) => {
+    await removeGroup(id);
+    await refresh();
   };
 
   if (isDocked) {
@@ -178,18 +234,28 @@ export default function App() {
         />
       ) : (
         <>
-          <InputBar onSubmit={create} />
+          <GroupTabs
+            groups={groups}
+            active={activeFilter}
+            onSelect={setActiveFilter}
+            onCreate={createGroup}
+            onRename={handleRenameGroup}
+            onDelete={handleDeleteGroup}
+          />
 
-          {error && <div className="panel__error">{error}</div>}
+          <InputBar onSubmit={handleCreateNote} />
+
+          {panelError && <div className="panel__error">{panelError}</div>}
 
           <NoteList
-            notes={notes}
+            notes={filteredNotes}
+            groups={groups}
             loading={loading}
             onUpdate={update}
             onDelete={remove}
-            onMoveUp={moveUp}
-            onMoveDown={moveDown}
-            onMoveTo={moveTo}
+            onMoveUp={(id) => void moveUp(id, groupFilterParam)}
+            onMoveDown={(id) => void moveDown(id, groupFilterParam)}
+            onMoveTo={(id, position) => void moveTo(id, position, groupFilterParam)}
           />
 
           <div className="panel__footer">
@@ -204,7 +270,7 @@ export default function App() {
             </button>
             {hintOpen && (
               <p className="panel__hint-text">
-                双击复制 · 序号跳转 · 悬停编辑 · 可选备注 · 重复添加置顶 · 最多保留{" "}
+                双击复制 · 分组 Tab 过滤 · 序号跳转 · 悬停编辑 · 可选备注 · 重复添加置顶 · 最多保留{" "}
                 {config.max_items} 条 · 拖至边缘吸附为小图标
               </p>
             )}
