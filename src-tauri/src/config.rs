@@ -1,7 +1,3 @@
-pub const DEFAULT_MAX_ITEMS: usize = 20;
-pub const MIN_MAX_ITEMS: usize = 5;
-pub const MAX_MAX_ITEMS: usize = 100;
-
 pub const DEFAULT_WINDOW_WIDTH: f64 = 360.0;
 pub const DEFAULT_WINDOW_HEIGHT: f64 = 480.0;
 pub const DEFAULT_WINDOW_OPACITY: f64 = 0.92;
@@ -31,7 +27,6 @@ impl Default for Theme {
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct AppConfig {
-    pub max_items: usize,
     pub window_width: f64,
     pub window_height: f64,
     pub window_opacity: f64,
@@ -43,7 +38,6 @@ pub struct AppConfig {
 impl Default for AppConfig {
     fn default() -> Self {
         Self {
-            max_items: DEFAULT_MAX_ITEMS,
             window_width: DEFAULT_WINDOW_WIDTH,
             window_height: DEFAULT_WINDOW_HEIGHT,
             window_opacity: DEFAULT_WINDOW_OPACITY,
@@ -63,10 +57,6 @@ pub fn clamp_window_height(value: f64) -> f64 {
 
 pub fn clamp_window_opacity(value: f64) -> f64 {
     value.clamp(MIN_WINDOW_OPACITY, MAX_WINDOW_OPACITY)
-}
-
-pub fn clamp_max_items(value: usize) -> usize {
-    value.clamp(MIN_MAX_ITEMS, MAX_MAX_ITEMS)
 }
 
 pub fn data_dir() -> Result<PathBuf, String> {

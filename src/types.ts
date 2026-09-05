@@ -29,7 +29,6 @@ export interface DockViewState {
 }
 
 export interface AppConfig {
-  max_items: number;
   window_width: number;
   window_height: number;
   window_opacity: number;
@@ -38,7 +37,6 @@ export interface AppConfig {
 }
 
 export interface SaveSettingsInput {
-  max_items: number;
   window_width: number;
   window_height: number;
   window_opacity: number;

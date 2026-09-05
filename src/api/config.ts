@@ -2,7 +2,6 @@ import { invoke } from "@tauri-apps/api/core";
 import type { AppConfig, SaveSettingsInput, Theme } from "../types";
 
 type AppConfigRaw = AppConfig & {
-  maxItems?: number;
   windowWidth?: number;
   windowHeight?: number;
   windowOpacity?: number;
@@ -12,7 +11,6 @@ type AppConfigRaw = AppConfig & {
 
 export function normalizeAppConfig(raw: AppConfigRaw): AppConfig {
   return {
-    max_items: raw.max_items ?? raw.maxItems ?? 20,
     window_width: raw.window_width ?? raw.windowWidth ?? 360,
     window_height: raw.window_height ?? raw.windowHeight ?? 480,
     window_opacity: raw.window_opacity ?? raw.windowOpacity ?? 0.92,
@@ -32,7 +30,6 @@ export async function saveSettings(input: SaveSettingsInput): Promise<AppConfig>
     windowHeight: input.window_height,
     windowOpacity: input.window_opacity,
     dockOpacity: input.dock_opacity,
-    maxItems: input.max_items,
     theme: input.theme,
   });
   return normalizeAppConfig(raw);
@@ -44,7 +41,6 @@ export async function resetSettings(): Promise<AppConfig> {
 }
 
 export const DEFAULT_SETTINGS: SaveSettingsInput = {
-  max_items: 20,
   window_width: 360,
   window_height: 480,
   window_opacity: 0.92,

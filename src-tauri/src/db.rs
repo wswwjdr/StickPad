@@ -50,19 +50,37 @@ impl AppState {
                 window_height REAL NOT NULL DEFAULT 480,
                 window_opacity REAL NOT NULL DEFAULT 0.92,
                 dock_opacity REAL NOT NULL DEFAULT 0.55,
-                max_items INTEGER NOT NULL DEFAULT 20,
                 theme TEXT NOT NULL DEFAULT 'paper'
             );
-            INSERT OR IGNORE INTO settings (id, window_width, window_height, window_opacity, dock_opacity, max_items, theme)
-                VALUES (1, 360, 480, 0.92, 0.55, 20, 'paper');
+            INSERT OR IGNORE INTO settings (id, window_width, window_height, window_opacity, dock_opacity, theme)
+                VALUES (1, 360, 480, 0.92, 0.55, 'paper');
             ",
         )?;
+        remove_legacy_max_items_column(&conn)?;
         Ok(Self {
             db: Mutex::new(conn),
             move_generation: Mutex::new(0),
             ime_composing: Mutex::new(false),
         })
     }
+}
+
+/// 删除旧版本 settings 表遗留的条目上限列。
+///
+/// 仅在检测到旧字段时执行迁移，确保已有数据库与新建数据库都能正常启动。
+fn remove_legacy_max_items_column(conn: &Connection) -> rusqlite::Result<()> {
+    let mut statement = conn.prepare("PRAGMA table_info(settings)")?;
+    let has_max_items = statement
+        .query_map([], |row| row.get::<_, String>(1))?
+        .collect::<Result<Vec<_>, _>>()?
+        .iter()
+        .any(|name| name == "max_items");
+
+    if has_max_items {
+        conn.execute_batch("ALTER TABLE settings DROP COLUMN max_items;")?;
+    }
+
+    Ok(())
 }
 
 #[derive(Clone, serde::Serialize)]
@@ -336,11 +354,13 @@ fn assert_group_exists(conn: &Connection, group_id: Option<i64>) -> rusqlite::Re
     Ok(())
 }
 
+/// 新建便贴或将相同内容的既有便贴置顶。
+///
+/// 相同内容仅更新时间与非空备注，不改变既有分组；条目数量不设上限。
 pub fn add_note(
     state: &AppState,
     content: &str,
     remark: &str,
-    max_items: usize,
     group_id: Option<i64>,
 ) -> rusqlite::Result<Note> {
     let conn = state.db.lock().unwrap();
@@ -369,7 +389,6 @@ pub fn add_note(
             params![now, &next_remark, id],
         )?;
         insert_note_at_top(&conn, id)?;
-        trim_old_notes(&conn, max_items)?;
         return Ok(note_from_row(
             id,
             content.to_string(),
@@ -388,7 +407,6 @@ pub fn add_note(
 
     let id = conn.last_insert_rowid();
     insert_note_at_top(&conn, id)?;
-    trim_old_notes(&conn, max_items)?;
 
     Ok(note_from_row(
         id,
@@ -505,16 +523,6 @@ fn now_ms() -> i64 {
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
         .as_millis() as i64
-}
-
-fn trim_old_notes(conn: &Connection, max_items: usize) -> rusqlite::Result<()> {
-    conn.execute(
-        "DELETE FROM notes WHERE id NOT IN (
-            SELECT id FROM notes ORDER BY sort_order ASC, id ASC LIMIT ?1
-        )",
-        params![max_items as i64],
-    )?;
-    Ok(())
 }
 
 pub fn delete_note(state: &AppState, id: i64) -> rusqlite::Result<()> {
@@ -637,7 +645,7 @@ pub fn get_window_state(state: &AppState) -> rusqlite::Result<(f64, f64, bool, S
 pub fn get_settings(state: &AppState) -> rusqlite::Result<crate::config::AppConfig> {
     let conn = state.db.lock().unwrap();
     conn.query_row(
-        "SELECT window_width, window_height, window_opacity, dock_opacity, max_items, theme FROM settings WHERE id = 1",
+        "SELECT window_width, window_height, window_opacity, dock_opacity, theme FROM settings WHERE id = 1",
         [],
         |row| {
             Ok(crate::config::AppConfig {
@@ -645,8 +653,7 @@ pub fn get_settings(state: &AppState) -> rusqlite::Result<crate::config::AppConf
                 window_height: row.get(1)?,
                 window_opacity: row.get(2)?,
                 dock_opacity: row.get(3)?,
-                max_items: row.get(4)?,
-                theme: theme_from_db(row.get(5)?)?,
+                theme: theme_from_db(row.get(4)?)?,
             })
         },
     )
@@ -655,23 +662,18 @@ pub fn get_settings(state: &AppState) -> rusqlite::Result<crate::config::AppConf
 pub fn save_settings(state: &AppState, cfg: &crate::config::AppConfig) -> rusqlite::Result<()> {
     let conn = state.db.lock().unwrap();
     conn.execute(
-        "UPDATE settings SET window_width = ?1, window_height = ?2, window_opacity = ?3, dock_opacity = ?4, max_items = ?5, theme = ?6 WHERE id = 1",
+        "UPDATE settings SET window_width = ?1, window_height = ?2, window_opacity = ?3, dock_opacity = ?4, theme = ?5 WHERE id = 1",
         params![
             cfg.window_width,
             cfg.window_height,
             cfg.window_opacity,
             cfg.dock_opacity,
-            cfg.max_items as i64,
             theme_as_db(&cfg.theme),
         ],
     )?;
     Ok(())
 }
 
-pub fn trim_notes_to_limit(state: &AppState, max_items: usize) -> rusqlite::Result<()> {
-    let conn = state.db.lock().unwrap();
-    trim_old_notes(&conn, max_items)
-}
 
 #[derive(Clone)]
 pub struct BackupNoteRow {
@@ -766,11 +768,53 @@ mod tests {
     }
 
     #[test]
+    fn app_state_removes_legacy_item_limit_column() {
+        let id = TEST_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let path = std::env::temp_dir().join(format!("stickpad-legacy-settings-test-{id}.db"));
+        let _ = fs::remove_file(&path);
+
+        let conn = Connection::open(&path).unwrap();
+        conn.execute_batch(
+            "
+            CREATE TABLE settings (
+                id INTEGER PRIMARY KEY CHECK (id = 1),
+                window_width REAL NOT NULL DEFAULT 360,
+                window_height REAL NOT NULL DEFAULT 480,
+                window_opacity REAL NOT NULL DEFAULT 0.92,
+                dock_opacity REAL NOT NULL DEFAULT 0.55,
+                max_items INTEGER NOT NULL DEFAULT 20,
+                theme TEXT NOT NULL DEFAULT 'paper'
+            );
+            INSERT INTO settings VALUES (1, 360, 480, 0.92, 0.55, 20, 'paper');
+            ",
+        )
+        .unwrap();
+        drop(conn);
+
+        let state = AppState::new(path.clone()).unwrap();
+        let config = get_settings(&state).unwrap();
+        assert_eq!(config.window_width, 360.0);
+        drop(state);
+
+        let conn = Connection::open(&path).unwrap();
+        let columns = conn
+            .prepare("PRAGMA table_info(settings)")
+            .unwrap()
+            .query_map([], |row| row.get::<_, String>(1))
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+        assert!(!columns.iter().any(|name| name == "max_items"));
+        drop(conn);
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
     fn set_notes_group_updates_all_selected_notes_without_mutating_other_fields() {
         let (state, path) = create_state();
         let group = add_group(&state, "工作").unwrap();
-        let first = add_note(&state, "first", "备注", 20, None).unwrap();
-        let second = add_note(&state, "second", "", 20, None).unwrap();
+        let first = add_note(&state, "first", "备注", None).unwrap();
+        let second = add_note(&state, "second", "", None).unwrap();
 
         let notes = set_notes_group(&state, &[first.id, second.id], Some(group.id)).unwrap();
         let first_after = notes.iter().find(|note| note.id == first.id).unwrap();
@@ -793,7 +837,7 @@ mod tests {
     fn set_notes_group_can_move_notes_to_ungrouped() {
         let (state, path) = create_state();
         let group = add_group(&state, "工作").unwrap();
-        let note = add_note(&state, "first", "", 20, Some(group.id)).unwrap();
+        let note = add_note(&state, "first", "", Some(group.id)).unwrap();
 
         set_notes_group(&state, &[note.id], None).unwrap();
 
@@ -806,8 +850,8 @@ mod tests {
     fn set_notes_group_rejects_invalid_input_without_partial_update() {
         let (state, path) = create_state();
         let group = add_group(&state, "工作").unwrap();
-        let first = add_note(&state, "first", "", 20, None).unwrap();
-        let second = add_note(&state, "second", "", 20, None).unwrap();
+        let first = add_note(&state, "first", "", None).unwrap();
+        let second = add_note(&state, "second", "", None).unwrap();
 
         assert!(set_notes_group(&state, &[], Some(group.id)).is_err());
         assert!(set_notes_group(&state, &[first.id, 999_999], Some(group.id)).is_err());

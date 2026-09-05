@@ -3,7 +3,6 @@ import { getConfig, resetSettings, saveSettings } from "../api/config";
 import type { AppConfig, SaveSettingsInput } from "../types";
 
 const DEFAULT_CONFIG: AppConfig = {
-  max_items: 20,
   window_width: 360,
   window_height: 480,
   window_opacity: 0.92,

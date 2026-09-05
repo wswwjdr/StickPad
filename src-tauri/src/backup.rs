@@ -47,7 +47,6 @@ fn now_ms() -> i64 {
 
 fn clamp_settings(cfg: AppConfig) -> AppConfig {
     AppConfig {
-        max_items: config::clamp_max_items(cfg.max_items),
         window_width: config::clamp_window_width(cfg.window_width),
         window_height: config::clamp_window_height(cfg.window_height),
         window_opacity: config::clamp_window_opacity(cfg.window_opacity),
@@ -307,13 +306,12 @@ fn merge_notes_and_replace_settings(
         }
 
         tx.execute(
-            "UPDATE settings SET window_width = ?1, window_height = ?2, window_opacity = ?3, dock_opacity = ?4, max_items = ?5, theme = ?6 WHERE id = 1",
+            "UPDATE settings SET window_width = ?1, window_height = ?2, window_opacity = ?3, dock_opacity = ?4, theme = ?5 WHERE id = 1",
             params![
                 cfg.window_width,
                 cfg.window_height,
                 cfg.window_opacity,
                 cfg.dock_opacity,
-                cfg.max_items as i64,
                 match &cfg.theme {
                     config::Theme::Paper => "paper",
                     config::Theme::Raycast => "raycast",
@@ -325,7 +323,7 @@ fn merge_notes_and_replace_settings(
         tx.commit().map_err(|e| e.to_string())?;
     }
 
-    db::trim_notes_to_limit(state, cfg.max_items).map_err(|e| e.to_string())
+    Ok(())
 }
 
 /// 应用备份：合并 groups / notes、覆盖 settings，返回 clamp 后的配置。
@@ -384,12 +382,11 @@ mod tests {
         let (db_path, json_path) = temp_paths();
         let state = AppState::new(db_path.clone()).unwrap();
 
-        let alpha = db::add_note(&state, "alpha", "", 20, None).unwrap();
-        let beta = db::add_note(&state, "beta", "", 20, None).unwrap();
+        let alpha = db::add_note(&state, "alpha", "", None).unwrap();
+        let beta = db::add_note(&state, "beta", "", None).unwrap();
         db::save_settings(
             &state,
             &AppConfig {
-                max_items: 30,
                 window_width: 400.0,
                 window_height: 500.0,
                 window_opacity: 0.8,
@@ -406,7 +403,7 @@ mod tests {
         assert!(exported.notes.iter().any(|n| n.id == alpha.id));
         assert!(exported.notes.iter().any(|n| n.id == beta.id));
 
-        db::add_note(&state, "gamma", "", 20, None).unwrap();
+        db::add_note(&state, "gamma", "", None).unwrap();
         // 同 id 同 created_at 才覆盖：只改内容/备注，不动 created_at
         {
             let conn = state.db.lock().unwrap();
@@ -434,7 +431,6 @@ mod tests {
         assert!(notes.iter().any(|n| n.content == "gamma"));
 
         let settings = db::get_settings(&state).unwrap();
-        assert_eq!(settings.max_items, 30);
         assert_eq!(settings.window_width, 400.0);
         assert!(matches!(settings.theme, config::Theme::Raycast));
 
@@ -450,7 +446,7 @@ mod tests {
         let (db_path, _json_path) = temp_paths();
         let state = AppState::new(db_path.clone()).unwrap();
 
-        let local = db::add_note(&state, "local-version", "local-remark", 20, None).unwrap();
+        let local = db::add_note(&state, "local-version", "local-remark", None).unwrap();
         let backup = BackupFile {
             exported_at: 1,
             groups: vec![],
@@ -482,7 +478,7 @@ mod tests {
         assert!(imported.is_sensitive);
         assert!(imported.id > local.id);
 
-        let added = db::add_note(&state, "after-import", "", 20, None).unwrap();
+        let added = db::add_note(&state, "after-import", "", None).unwrap();
         assert!(added.id > imported.id);
 
         let _ = fs::remove_file(db_path);
@@ -493,7 +489,7 @@ mod tests {
         let (db_path, json_path) = temp_paths();
         let state = AppState::new(db_path.clone()).unwrap();
 
-        let local = db::add_note(&state, "local-only", "", 20, None).unwrap();
+        let local = db::add_note(&state, "local-only", "", None).unwrap();
         export_to_path(&state, json_path.to_str().unwrap()).unwrap();
 
         let mut backup = read_backup_file(&json_path).unwrap();
@@ -515,7 +511,7 @@ mod tests {
             .iter()
             .any(|n| n.id == local.id + 100 && n.content == "from-backup"));
 
-        let added = db::add_note(&state, "after-import", "", 20, None).unwrap();
+        let added = db::add_note(&state, "after-import", "", None).unwrap();
         assert!(added.id > local.id + 100);
 
         let _ = fs::remove_file(db_path);
@@ -529,7 +525,7 @@ mod tests {
 
         let local_group = db::add_group(&state, "本地组").unwrap();
         let local_note =
-            db::add_note(&state, "local-note", "", 20, Some(local_group.id)).unwrap();
+            db::add_note(&state, "local-note", "", Some(local_group.id)).unwrap();
 
         let backup = BackupFile {
             exported_at: 1,
@@ -589,7 +585,6 @@ mod tests {
                 }
               ],
               "settings": {
-                "max_items": 20,
                 "window_width": 360.0,
                 "window_height": 480.0,
                 "window_opacity": 0.92,

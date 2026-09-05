@@ -37,7 +37,7 @@
 - **Edge docking** — snap to top/left/right screen edges as a 44×44 icon; hover to expand
 - **Dual themes** — warm paper / Raycast-inspired dark
 - **Import & export** — JSON backup (`.stickpad.json`) for migration
-- **Configurable** — window size, opacity, item limit
+- **Configurable** — window size, window opacity, dock icon opacity
 
 ---
 

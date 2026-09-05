@@ -394,8 +394,7 @@ export default function App() {
             </button>
             {hintOpen && (
               <p className="panel__hint-text">
-                双击复制 · 分组 Tab 过滤 · 序号跳转 · 悬停编辑 · 可选备注 · 重复添加置顶 · 最多保留{" "}
-                {config.max_items} 条 · 拖至边缘吸附为小图标
+                双击复制 · 分组 Tab 过滤 · 序号跳转 · 悬停编辑 · 可选备注 · 重复添加置顶 · 条目数量无限制 · 拖至边缘吸附为小图标
               </p>
             )}
           </div>

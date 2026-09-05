@@ -92,10 +92,7 @@ fn add_note(
         return Err("内容不能为空".into());
     }
     let remark = remark.trim();
-    let max_items = db::get_settings(&state)
-        .map(|cfg| cfg.max_items)
-        .unwrap_or(config::DEFAULT_MAX_ITEMS);
-    db::add_note(&state, content, remark, max_items, group_id).map_err(|e| {
+    db::add_note(&state, content, remark, group_id).map_err(|e| {
         if matches!(e, rusqlite::Error::QueryReturnedNoRows) {
             "分组不存在".into()
         } else {
@@ -275,11 +272,9 @@ fn save_settings(
     window_height: f64,
     window_opacity: f64,
     dock_opacity: f64,
-    max_items: usize,
     theme: config::Theme,
 ) -> Result<config::AppConfig, String> {
     let cfg = config::AppConfig {
-        max_items: config::clamp_max_items(max_items),
         window_width: config::clamp_window_width(window_width),
         window_height: config::clamp_window_height(window_height),
         window_opacity: config::clamp_window_opacity(window_opacity),
@@ -288,7 +283,6 @@ fn save_settings(
     };
 
     db::save_settings(&state, &cfg).map_err(|e| e.to_string())?;
-    db::trim_notes_to_limit(&state, cfg.max_items).map_err(|e| e.to_string())?;
     if let Some(window) = app.get_webview_window("main") {
         dock::apply_config_to_docked_window(&window, &state, &cfg);
     }
@@ -303,7 +297,6 @@ fn reset_settings(
 ) -> Result<config::AppConfig, String> {
     let cfg = config::AppConfig::default();
     db::save_settings(&state, &cfg).map_err(|e| e.to_string())?;
-    db::trim_notes_to_limit(&state, cfg.max_items).map_err(|e| e.to_string())?;
     if let Some(window) = app.get_webview_window("main") {
         dock::apply_config_to_docked_window(&window, &state, &cfg);
     }

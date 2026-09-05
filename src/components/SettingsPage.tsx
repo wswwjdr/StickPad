@@ -9,8 +9,6 @@ const HEIGHT_MIN = 360;
 const HEIGHT_MAX = 800;
 const OPACITY_MIN = 0;
 const OPACITY_MAX = 1;
-const MAX_ITEMS_MIN = 5;
-const MAX_ITEMS_MAX = 100;
 
 const BACKUP_FILTER = {
   name: "StickPad 备份",
@@ -53,7 +51,6 @@ export function SettingsPage({
   const [height, setHeight] = useState(config.window_height);
   const [opacity, setOpacity] = useState(config.window_opacity);
   const [dockOpacity, setDockOpacity] = useState(config.dock_opacity);
-  const [maxItems, setMaxItems] = useState(config.max_items);
   const [saving, setSaving] = useState(false);
   const [resetting, setResetting] = useState(false);
   const [exporting, setExporting] = useState(false);
@@ -66,7 +63,6 @@ export function SettingsPage({
     setHeight(config.window_height);
     setOpacity(config.window_opacity);
     setDockOpacity(config.dock_opacity);
-    setMaxItems(config.max_items);
   }, [config]);
 
   const buildInput = (): SaveSettingsInput => ({
@@ -74,7 +70,6 @@ export function SettingsPage({
     window_height: height,
     window_opacity: opacity,
     dock_opacity: dockOpacity,
-    max_items: maxItems,
     theme: config.theme,
   });
 
@@ -102,7 +97,6 @@ export function SettingsPage({
       setHeight(defaults.window_height);
       setOpacity(defaults.window_opacity);
       setDockOpacity(defaults.dock_opacity);
-      setMaxItems(defaults.max_items);
       onOpacityPreview(defaults.window_opacity);
       onDockOpacityPreview(defaults.dock_opacity);
       onBack();
@@ -246,23 +240,6 @@ export function SettingsPage({
             }}
           />
         </label>
-
-        <label className="settings__field">
-          <span className="settings__label">
-            条目上限
-            <span className="settings__value">{maxItems} 条</span>
-          </span>
-          <input
-            type="range"
-            className="settings__range"
-            min={MAX_ITEMS_MIN}
-            max={MAX_ITEMS_MAX}
-            step={1}
-            value={maxItems}
-            onChange={(e) => setMaxItems(Number(e.target.value))}
-          />
-        </label>
-
         <div className="settings__section">
           <span className="settings__section-title">数据</span>
           <div className="settings__data-actions">
