@@ -6,6 +6,9 @@ interface NoteListProps {
   notes: Note[];
   groups: Group[];
   loading: boolean;
+  batchMode: boolean;
+  selectedIds: ReadonlySet<number>;
+  onToggleSelected: (id: number) => void;
   onUpdate: (
     id: number,
     content: string,
@@ -19,10 +22,16 @@ interface NoteListProps {
   onMoveTo: (id: number, position: number) => void;
 }
 
+/**
+ * 渲染当前分组筛选结果，并在批量模式下将条目交互切换为选择操作。
+ */
 export function NoteList({
   notes,
   groups,
   loading,
+  batchMode,
+  selectedIds,
+  onToggleSelected,
   onUpdate,
   onDelete,
   onMoveUp,
@@ -52,6 +61,9 @@ export function NoteList({
             index={i + 1}
             total={notes.length}
             groups={groups}
+            batchMode={batchMode}
+            selected={selectedIds.has(note.id)}
+            onToggleSelected={onToggleSelected}
             onUpdate={onUpdate}
             onDelete={onDelete}
             onMoveUp={onMoveUp}

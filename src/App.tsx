@@ -21,8 +21,11 @@ export default function App() {
   const [previewOpacity, setPreviewOpacity] = useState<number | null>(null);
   const [previewDockOpacity, setPreviewDockOpacity] = useState<number | null>(null);
   const [activeFilter, setActiveFilter] = useState<GroupFilter>("all");
+  const [batchMode, setBatchMode] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<Set<number>>(() => new Set());
+  const [batchSaving, setBatchSaving] = useState(false);
   const { config, save, reset, reload } = useAppConfig();
-  const { notes, loading, error, create, update, remove, moveUp, moveDown, moveTo, refresh } =
+  const { notes, loading, error, create, update, setGroup, remove, moveUp, moveDown, moveTo, refresh } =
     useNotes();
   const {
     groups,
@@ -34,8 +37,62 @@ export default function App() {
   } = useGroups();
   const { dockState, startDrag, expandDock, collapseDock, cancelCollapse } = useDock();
 
+  /**
+   * 将窗口隐藏至系统托盘。
+   */
   const minimizeWindow = () => {
     void hideToTray();
+  };
+
+  /**
+   * 退出批量模式并丢弃当前筛选范围内的选择。
+   */
+  const exitBatchMode = () => {
+    setBatchMode(false);
+    setSelectedIds(new Set());
+  };
+
+  /**
+   * 切换当前筛选范围内单条便贴的选中状态。
+   */
+  const toggleSelected = (id: number) => {
+    setSelectedIds((previous) => {
+      const next = new Set(previous);
+      if (next.has(id)) {
+        next.delete(id);
+      } else {
+        next.add(id);
+      }
+      return next;
+    });
+  };
+
+  /**
+   * 选择或取消选择当前 Tab 中全部可见便贴。
+   */
+  const toggleSelectAll = () => {
+    setSelectedIds((previous) => {
+      if (filteredNotes.length > 0 && filteredNotes.every((note) => previous.has(note.id))) {
+        return new Set();
+      }
+      return new Set(filteredNotes.map((note) => note.id));
+    });
+  };
+
+  /**
+   * 将当前选择原子地设置到目标分组；`null` 表示未分组。
+   */
+  const applyBatchGroup = async (groupId: number | null) => {
+    if (selectedIds.size === 0 || batchSaving) {
+      return;
+    }
+    setBatchSaving(true);
+    try {
+      await setGroup([...selectedIds], groupId);
+      exitBatchMode();
+    } finally {
+      setBatchSaving(false);
+    }
   };
 
   const openSettings = () => {
@@ -69,6 +126,7 @@ export default function App() {
     }
     if (!groups.some((g) => g.id === activeFilter)) {
       setActiveFilter("all");
+      exitBatchMode();
     }
   }, [groups, activeFilter]);
 
@@ -90,10 +148,22 @@ export default function App() {
         : activeFilter;
   const panelError = error ?? groupError;
 
+  /**
+   * 导入会刷新全部数据，因此同时退出批量模式以避免保留失效 ID。
+   */
   const handleImported = async () => {
     await refresh();
     await refreshGroups();
     await reload();
+    exitBatchMode();
+  };
+
+  /**
+   * 切换分组 Tab 时清空选择，确保批量操作严格限于当前可见范围。
+   */
+  const handleSelectFilter = (filter: GroupFilter) => {
+    setActiveFilter(filter);
+    setSelectedIds(new Set());
   };
 
   const handleSaveSettings = async (input: Parameters<typeof save>[0]) => {
@@ -185,8 +255,59 @@ export default function App() {
               </svg>
               返回
             </button>
+          ) : batchMode ? (
+            <>
+              <button
+                type="button"
+                className="panel__batch-action"
+                onClick={toggleSelectAll}
+                disabled={loading || filteredNotes.length === 0}
+              >
+                {selectedIds.size === filteredNotes.length && filteredNotes.length > 0
+                  ? "取消全选"
+                  : "全选"}
+              </button>
+              <select
+                className="panel__batch-select"
+                value=""
+                disabled={selectedIds.size === 0 || batchSaving}
+                aria-label="设置所选便贴的分组"
+                onChange={(event) => {
+                  const value = event.target.value;
+                  if (!value) {
+                    return;
+                  }
+                  void applyBatchGroup(value === "ungrouped" ? null : Number(value));
+                  event.currentTarget.value = "";
+                }}
+              >
+                <option value="">{batchSaving ? "设置中…" : `设置分组（${selectedIds.size}）`}</option>
+                <option value="ungrouped">未分组</option>
+                {groups.map((group) => (
+                  <option key={group.id} value={group.id}>
+                    {group.name}
+                  </option>
+                ))}
+              </select>
+              <button type="button" className="panel__batch-action" onClick={exitBatchMode} disabled={batchSaving}>
+                取消
+              </button>
+            </>
           ) : (
             <>
+              <button
+                type="button"
+                className="panel__batch"
+                aria-label="批量设置分组"
+                title="批量设置分组"
+                onClick={() => setBatchMode(true)}
+              >
+                <svg className="panel__icon" viewBox="0 0 16 16" aria-hidden="true">
+                  <rect x="2.5" y="3" width="4" height="4" rx="0.8" />
+                  <rect x="9.5" y="3" width="4" height="4" rx="0.8" />
+                  <path d="M4.5 11h7M8 8.5v5" />
+                </svg>
+              </button>
               <button
                 type="button"
                 className="panel__theme"
@@ -237,13 +358,13 @@ export default function App() {
           <GroupTabs
             groups={groups}
             active={activeFilter}
-            onSelect={setActiveFilter}
+            onSelect={handleSelectFilter}
             onCreate={createGroup}
             onRename={handleRenameGroup}
             onDelete={handleDeleteGroup}
           />
 
-          <InputBar onSubmit={handleCreateNote} />
+          {!batchMode && <InputBar onSubmit={handleCreateNote} />}
 
           {panelError && <div className="panel__error">{panelError}</div>}
 
@@ -251,6 +372,9 @@ export default function App() {
             notes={filteredNotes}
             groups={groups}
             loading={loading}
+            batchMode={batchMode}
+            selectedIds={selectedIds}
+            onToggleSelected={toggleSelected}
             onUpdate={update}
             onDelete={remove}
             onMoveUp={(id) => void moveUp(id, groupFilterParam)}

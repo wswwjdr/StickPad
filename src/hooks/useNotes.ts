@@ -6,6 +6,7 @@ import {
   moveNoteDown,
   moveNoteToPosition,
   moveNoteUp,
+  setNotesGroup,
   updateNote,
 } from "../api/notes";
 import type { MoveGroupFilter, Note } from "../types";
@@ -60,6 +61,21 @@ export function useNotes() {
     [],
   );
 
+  /**
+   * 将选中的便贴原子地设置至同一分组；`null` 代表未分组。
+   */
+  const setGroup = useCallback(async (ids: number[], groupId: number | null) => {
+    try {
+      setError(null);
+      const data = await setNotesGroup(ids, groupId);
+      setNotes(data);
+    } catch (e) {
+      const message = e instanceof Error ? e.message : String(e);
+      setError(message);
+      throw e;
+    }
+  }, []);
+
   const remove = useCallback(async (id: number) => {
     await deleteNote(id);
     setNotes((prev) => prev.filter((n) => n.id !== id));
@@ -83,5 +99,5 @@ export function useNotes() {
     [],
   );
 
-  return { notes, loading, error, refresh, create, update, remove, moveUp, moveDown, moveTo };
+  return { notes, loading, error, refresh, create, update, setGroup, remove, moveUp, moveDown, moveTo };
 }

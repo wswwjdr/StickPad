@@ -29,6 +29,13 @@ export async function updateNote(
   });
 }
 
+/**
+ * 原子地将多个便贴设置为同一分组；`null` 表示移至未分组。
+ */
+export async function setNotesGroup(ids: number[], groupId: number | null): Promise<Note[]> {
+  return invoke<Note[]>("set_notes_group", { ids, groupId });
+}
+
 export async function deleteNote(id: number): Promise<void> {
   return invoke("delete_note", { id });
 }

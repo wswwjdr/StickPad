@@ -31,7 +31,7 @@
 - **Borderless floating window** — always on top, draggable, remembers position and visibility
 - **Quick copy** — double-click an entry to write to the clipboard, with visual feedback
 - **Manual ordering** — move up, move down, or jump to a specific position
-- **Groups** — top tabs to filter; one group per note; new notes join the active group
+- **Groups** — top tabs to filter; one group per note; new notes join the active group; batch-set the group for selected notes in the current tab from the title bar
 - **Dedup on add** — identical content moves to the top; optional remark overwrite
 - **Sensitive flag** — masks content in the list preview only (copy and backup remain plaintext; see below)
 - **Edge docking** — snap to top/left/right screen edges as a 44×44 icon; hover to expand
@@ -90,8 +90,6 @@ Output: `src-tauri/target/release/`.
 - All data is stored locally at `{exe directory}/data/stickpad.db` — **no network, no cloud**
 - The “sensitive” flag only masks list previews; **double-click copy and exported backups are plaintext**
 - Importing a backup **merges** groups by id, then notes by id + created_at (updates matching rows, keeps both on conflict, keeps local-only extras) and **replaces** settings (confirmation dialog shown)
-- **Upgrading versions**: startup adds missing `group_id` column for older DBs; export a backup from Settings before larger schema changes
-
 ---
 
 ## License

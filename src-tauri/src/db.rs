@@ -25,7 +25,8 @@ impl AppState {
                 created_at INTEGER NOT NULL,
                 sort_order INTEGER NOT NULL DEFAULT 0,
                 is_sensitive INTEGER NOT NULL DEFAULT 0,
-                remark TEXT NOT NULL DEFAULT ''
+                remark TEXT NOT NULL DEFAULT '',
+                group_id INTEGER NULL
             );
             CREATE TABLE IF NOT EXISTS groups (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -56,27 +57,12 @@ impl AppState {
                 VALUES (1, 360, 480, 0.92, 0.55, 20, 'paper');
             ",
         )?;
-        ensure_notes_group_id_column(&conn)?;
         Ok(Self {
             db: Mutex::new(conn),
             move_generation: Mutex::new(0),
             ime_composing: Mutex::new(false),
         })
     }
-}
-
-/// 旧库兼容：若 notes 尚无 group_id 列则追加。
-fn ensure_notes_group_id_column(conn: &Connection) -> rusqlite::Result<()> {
-    let mut stmt = conn.prepare("PRAGMA table_info(notes)")?;
-    let has_group_id = stmt
-        .query_map([], |row| row.get::<_, String>(1))?
-        .collect::<Result<Vec<_>, _>>()?
-        .iter()
-        .any(|name| name == "group_id");
-    if !has_group_id {
-        conn.execute("ALTER TABLE notes ADD COLUMN group_id INTEGER NULL", [])?;
-    }
-    Ok(())
 }
 
 #[derive(Clone, serde::Serialize)]
@@ -435,6 +421,56 @@ pub fn note_with_content_exists(
     Ok(exists.is_ok())
 }
 
+/// 原子地将多个既有便贴设置为同一分组；`None` 表示未分组。
+///
+/// 所有 ID 与目标分组均在同一个事务内校验。任何一项无效时，整个操作失败，
+/// 因而不会留下部分便贴已变更分组的中间状态。
+pub fn set_notes_group(
+    state: &AppState,
+    ids: &[i64],
+    group_id: Option<i64>,
+) -> rusqlite::Result<Vec<Note>> {
+    if ids.is_empty() {
+        return Err(rusqlite::Error::InvalidQuery);
+    }
+
+    let mut conn = state.db.lock().unwrap();
+    let tx = conn.transaction()?;
+    assert_group_exists(&tx, group_id)?;
+
+    let unique_ids: HashSet<i64> = ids.iter().copied().collect();
+    if unique_ids.len() != ids.len() {
+        return Err(rusqlite::Error::InvalidQuery);
+    }
+
+    let placeholders = std::iter::repeat("?")
+        .take(ids.len())
+        .collect::<Vec<_>>()
+        .join(", ");
+    let count_sql = format!("SELECT COUNT(*) FROM notes WHERE id IN ({placeholders})");
+    let found_count: i64 = tx.query_row(
+        &count_sql,
+        rusqlite::params_from_iter(ids.iter()),
+        |row| row.get(0),
+    )?;
+    if found_count != ids.len() as i64 {
+        return Err(rusqlite::Error::QueryReturnedNoRows);
+    }
+
+    let update_sql = format!("UPDATE notes SET group_id = ?1 WHERE id IN ({placeholders})");
+    let mut values = Vec::with_capacity(ids.len() + 1);
+    values.push(match group_id {
+        Some(id) => rusqlite::types::Value::Integer(id),
+        None => rusqlite::types::Value::Null,
+    });
+    values.extend(ids.iter().copied().map(rusqlite::types::Value::Integer));
+    tx.execute(&update_sql, rusqlite::params_from_iter(values))?;
+
+    let notes = list_notes_from_conn(&tx)?;
+    tx.commit()?;
+    Ok(notes)
+}
+
 pub fn update_note(
     state: &AppState,
     id: i64,
@@ -711,4 +747,77 @@ pub fn sync_groups_sequence(tx: &rusqlite::Transaction<'_>, max_id: i64) -> rusq
 pub fn get_note(state: &AppState, id: i64) -> rusqlite::Result<Note> {
     let conn = state.db.lock().unwrap();
     get_note_by_id(&conn, id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static TEST_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+    /// 创建彼此隔离的临时数据库，避免测试间共享状态。
+    fn create_state() -> (AppState, PathBuf) {
+        let id = TEST_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let path = std::env::temp_dir().join(format!("stickpad-group-test-{id}.db"));
+        let _ = fs::remove_file(&path);
+        (AppState::new(path.clone()).unwrap(), path)
+    }
+
+    #[test]
+    fn set_notes_group_updates_all_selected_notes_without_mutating_other_fields() {
+        let (state, path) = create_state();
+        let group = add_group(&state, "工作").unwrap();
+        let first = add_note(&state, "first", "备注", 20, None).unwrap();
+        let second = add_note(&state, "second", "", 20, None).unwrap();
+
+        let notes = set_notes_group(&state, &[first.id, second.id], Some(group.id)).unwrap();
+        let first_after = notes.iter().find(|note| note.id == first.id).unwrap();
+        let second_after = notes.iter().find(|note| note.id == second.id).unwrap();
+
+        assert_eq!(first_after.group_id, Some(group.id));
+        assert_eq!(second_after.group_id, Some(group.id));
+        assert_eq!(first_after.content, first.content);
+        assert_eq!(first_after.remark, first.remark);
+        assert_eq!(first_after.created_at, first.created_at);
+        assert_eq!(
+            notes.iter().map(|note| note.id).collect::<Vec<_>>(),
+            vec![second.id, first.id]
+        );
+        drop(state);
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn set_notes_group_can_move_notes_to_ungrouped() {
+        let (state, path) = create_state();
+        let group = add_group(&state, "工作").unwrap();
+        let note = add_note(&state, "first", "", 20, Some(group.id)).unwrap();
+
+        set_notes_group(&state, &[note.id], None).unwrap();
+
+        assert_eq!(get_note(&state, note.id).unwrap().group_id, None);
+        drop(state);
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn set_notes_group_rejects_invalid_input_without_partial_update() {
+        let (state, path) = create_state();
+        let group = add_group(&state, "工作").unwrap();
+        let first = add_note(&state, "first", "", 20, None).unwrap();
+        let second = add_note(&state, "second", "", 20, None).unwrap();
+
+        assert!(set_notes_group(&state, &[], Some(group.id)).is_err());
+        assert!(set_notes_group(&state, &[first.id, 999_999], Some(group.id)).is_err());
+        assert_eq!(get_note(&state, first.id).unwrap().group_id, None);
+        assert_eq!(get_note(&state, second.id).unwrap().group_id, None);
+
+        assert!(set_notes_group(&state, &[first.id, second.id], Some(999_999)).is_err());
+        assert_eq!(get_note(&state, first.id).unwrap().group_id, None);
+        assert_eq!(get_note(&state, second.id).unwrap().group_id, None);
+        drop(state);
+        let _ = fs::remove_file(path);
+    }
 }

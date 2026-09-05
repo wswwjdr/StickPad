@@ -130,6 +130,25 @@ fn update_note(
     })
 }
 
+/// 将指定便贴原子地设置至同一分组；`None` 代表未分组。
+#[tauri::command]
+fn set_notes_group(
+    state: tauri::State<AppState>,
+    ids: Vec<i64>,
+    group_id: Option<i64>,
+) -> Result<Vec<Note>, String> {
+    if ids.is_empty() {
+        return Err("请先选择便贴".into());
+    }
+    db::set_notes_group(&state, &ids, group_id).map_err(|e| {
+        if matches!(e, rusqlite::Error::QueryReturnedNoRows) {
+            "笔记或分组不存在".into()
+        } else {
+            e.to_string()
+        }
+    })
+}
+
 #[tauri::command]
 fn delete_note(state: tauri::State<AppState>, id: i64) -> Result<(), String> {
     db::delete_note(&state, id).map_err(|e| e.to_string())
@@ -497,6 +516,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             list_notes,
             add_note,
+            set_notes_group,
             delete_note,
             update_note,
             copy_note,

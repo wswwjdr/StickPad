@@ -9,6 +9,9 @@ interface NoteItemProps {
   index: number;
   total: number;
   groups: Group[];
+  batchMode: boolean;
+  selected: boolean;
+  onToggleSelected: (id: number) => void;
   onUpdate: (
     id: number,
     content: string,
@@ -27,6 +30,9 @@ export function NoteItem({
   index,
   total,
   groups,
+  batchMode,
+  selected,
+  onToggleSelected,
   onUpdate,
   onDelete,
   onMoveUp,
@@ -76,8 +82,11 @@ export function NoteItem({
     }
   }, [positionEditing]);
 
+  /**
+   * 处理双击复制；批量模式下条目仅用于选择，禁止触发复制。
+   */
   const handleDoubleClick = async () => {
-    if (editing || positionEditing) {
+    if (batchMode || editing || positionEditing) {
       return;
     }
     await copyNote(note.content);
@@ -179,7 +188,7 @@ export function NoteItem({
 
   return (
     <motion.div
-      className={`note-item${editing ? " note-item--editing" : ""}`}
+      className={`note-item${editing ? " note-item--editing" : ""}${batchMode ? " note-item--batch" : ""}${selected ? " note-item--selected" : ""}`}
       layout
       initial={{ opacity: 0, y: 6 }}
       animate={{
@@ -191,6 +200,11 @@ export function NoteItem({
       transition={{
         duration: copied ? 0.35 : 0.2,
         ease: copied ? [0.22, 1, 0.36, 1] : [0.22, 1, 0.36, 1],
+      }}
+      onClick={() => {
+        if (batchMode) {
+          onToggleSelected(note.id);
+        }
       }}
       onDoubleClick={() => void handleDoubleClick()}
     >
@@ -244,7 +258,17 @@ export function NoteItem({
           </>
         )}
       </AnimatePresence>
-      <div className="note-item__index-wrap">
+      {batchMode ? (
+        <label className="note-item__selection" onClick={(e) => e.stopPropagation()}>
+          <input
+            type="checkbox"
+            checked={selected}
+            onChange={() => onToggleSelected(note.id)}
+            aria-label={`选择便贴 ${index}`}
+          />
+        </label>
+      ) : (
+        <div className="note-item__index-wrap">
         {positionEditing ? (
           <input
             ref={positionInputRef}
@@ -271,7 +295,8 @@ export function NoteItem({
             {index}
           </button>
         )}
-      </div>
+        </div>
+      )}
       <div className="note-item__body">
         {editing ? (
           <div className="note-item__edit-col" ref={editColRef}>
@@ -362,7 +387,7 @@ export function NoteItem({
           </div>
         )}
       </div>
-      {!editing && (
+      {!editing && !batchMode && (
         <div className="note-item__actions">
           <button
             type="button"
