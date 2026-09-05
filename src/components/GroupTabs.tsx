@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import { ConfirmDialog } from "./ConfirmDialog";
 import type { Group, GroupFilter } from "../types";
 
 interface GroupTabsProps {
@@ -25,6 +26,7 @@ export function GroupTabs({
   const [createDraft, setCreateDraft] = useState("");
   const [renamingId, setRenamingId] = useState<number | null>(null);
   const [renameDraft, setRenameDraft] = useState("");
+  const [deletingGroup, setDeletingGroup] = useState<Group | null>(null);
   const [busy, setBusy] = useState(false);
   const createInputRef = useRef<HTMLInputElement>(null);
   const renameInputRef = useRef<HTMLInputElement>(null);
@@ -118,6 +120,25 @@ export function GroupTabs({
     void finishCreate();
   };
 
+  /**
+   * 确认后删除暂存分组，并在删除当前分组时切回「全部」。
+   */
+  const confirmDelete = async () => {
+    if (deletingGroup === null || busy) {
+      return;
+    }
+    setBusy(true);
+    try {
+      await onDelete(deletingGroup.id);
+      if (active === deletingGroup.id) {
+        onSelect("all");
+      }
+      setDeletingGroup(null);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <div className="group-tabs" role="tablist" aria-label="分组">
       <div className="group-tabs__scroll">
@@ -195,20 +216,7 @@ export function GroupTabs({
                   disabled={busy}
                   onClick={(e) => {
                     e.stopPropagation();
-                    if (!window.confirm(`删除分组「${group.name}」？其中的笔记将变为无分组。`)) {
-                      return;
-                    }
-                    void (async () => {
-                      setBusy(true);
-                      try {
-                        await onDelete(group.id);
-                        if (active === group.id) {
-                          onSelect("all");
-                        }
-                      } finally {
-                        setBusy(false);
-                      }
-                    })();
+                    setDeletingGroup(group);
                   }}
                 >
                   <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
@@ -263,6 +271,19 @@ export function GroupTabs({
           </button>
         )}
       </div>
+      <ConfirmDialog
+        open={deletingGroup !== null}
+        title="删除分组？"
+        description={
+          deletingGroup === null
+            ? ""
+            : `删除分组「${deletingGroup.name}」后，其中的便贴将保留并变为未分组。`
+        }
+        confirmLabel="删除分组"
+        busy={busy}
+        onConfirm={() => void confirmDelete()}
+        onCancel={() => setDeletingGroup(null)}
+      />
     </div>
   );
 }
