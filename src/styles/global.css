@@ -363,40 +363,45 @@ button {
   background: transparent;
 }
 
-.group-tabs__item-actions {
-  display: none;
-  flex-shrink: 0;
-  align-items: center;
-  gap: 1px;
-  padding-right: 4px;
+.group-tabs__context-menu {
+  position: fixed;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  width: 160px;
+  padding: 4px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: var(--paper-raised);
+  box-shadow: 0 8px 24px var(--shadow);
+  color: var(--ink);
 }
 
-.group-tabs__item:hover .group-tabs__item-actions,
-.group-tabs__item--active .group-tabs__item-actions {
-  display: inline-flex;
-}
-
-.group-tabs__icon-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 18px;
-  height: 18px;
-  padding: 0;
-  border: none;
-  border-radius: 4px;
+.group-tabs__context-menu button {
+  min-height: 32px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 5px;
   background: transparent;
-  color: var(--ink-muted);
+  color: inherit;
+  font-size: 12px;
+  text-align: left;
   cursor: pointer;
 }
 
-.group-tabs__icon-btn:hover {
-  color: var(--ink);
-  background: var(--accent-soft);
+.group-tabs__context-menu button:hover:not(:disabled),
+.group-tabs__context-menu button:focus-visible {
+  outline: none;
+  background: var(--paper-hover);
 }
 
-.group-tabs__icon-btn--danger:hover {
-  color: var(--accent);
+.group-tabs__context-menu button:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+.group-tabs__context-menu .group-tabs__context-menu-danger {
+  color: var(--danger);
 }
 
 .group-tabs__add {

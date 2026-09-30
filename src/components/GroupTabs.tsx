@@ -1,4 +1,12 @@
-import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type FormEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from "react";
+import { createPortal } from "react-dom";
 import { ConfirmDialog } from "./ConfirmDialog";
 import type { Group, GroupFilter } from "../types";
 
@@ -27,9 +35,15 @@ export function GroupTabs({
   const [renamingId, setRenamingId] = useState<number | null>(null);
   const [renameDraft, setRenameDraft] = useState("");
   const [deletingGroup, setDeletingGroup] = useState<Group | null>(null);
+  const [contextMenu, setContextMenu] = useState<{
+    group: Group;
+    x: number;
+    y: number;
+  } | null>(null);
   const [busy, setBusy] = useState(false);
   const createInputRef = useRef<HTMLInputElement>(null);
   const renameInputRef = useRef<HTMLInputElement>(null);
+  const contextMenuRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (creating) {
@@ -43,6 +57,86 @@ export function GroupTabs({
       renameInputRef.current?.select();
     }
   }, [renamingId]);
+
+  useEffect(() => {
+    if (!contextMenu) {
+      return;
+    }
+
+    const closeMenu = () => setContextMenu(null);
+    const handlePointerDown = (event: PointerEvent) => {
+      if (!contextMenuRef.current?.contains(event.target as Node)) {
+        closeMenu();
+      }
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        closeMenu();
+      }
+    };
+
+    document.addEventListener("pointerdown", handlePointerDown);
+    document.addEventListener("keydown", handleKeyDown);
+    window.addEventListener("resize", closeMenu);
+    window.addEventListener("scroll", closeMenu, true);
+    return () => {
+      document.removeEventListener("pointerdown", handlePointerDown);
+      document.removeEventListener("keydown", handleKeyDown);
+      window.removeEventListener("resize", closeMenu);
+      window.removeEventListener("scroll", closeMenu, true);
+    };
+  }, [contextMenu !== null]);
+
+  useLayoutEffect(() => {
+    if (contextMenu) {
+      contextMenuRef.current?.querySelector("button")?.focus();
+    }
+  }, [contextMenu?.group.id]);
+
+  useLayoutEffect(() => {
+    const menu = contextMenuRef.current;
+    if (!contextMenu || !menu) {
+      return;
+    }
+
+    const bounds = menu.getBoundingClientRect();
+    const x = Math.max(8, Math.min(contextMenu.x, window.innerWidth - bounds.width - 8));
+    const y = Math.max(8, Math.min(contextMenu.y, window.innerHeight - bounds.height - 8));
+    if (x !== contextMenu.x || y !== contextMenu.y) {
+      setContextMenu((current) => (current ? { ...current, x, y } : current));
+    }
+  }, [contextMenu]);
+
+  const handleContextMenuKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      setContextMenu(null);
+      return;
+    }
+    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") {
+      return;
+    }
+
+    const items = Array.from(
+      contextMenuRef.current?.querySelectorAll<HTMLButtonElement>("button") ?? [],
+    );
+    const currentIndex = items.indexOf(document.activeElement as HTMLButtonElement);
+    const direction = event.key === "ArrowDown" ? 1 : -1;
+    const nextIndex = (currentIndex + direction + items.length) % items.length;
+    event.preventDefault();
+    items[nextIndex]?.focus();
+  };
+
+  const openRename = (group: Group) => {
+    setContextMenu(null);
+    setRenamingId(group.id);
+    setRenameDraft(group.name);
+  };
+
+  const openDelete = (group: Group) => {
+    setContextMenu(null);
+    setDeletingGroup(group);
+  };
 
   const finishCreate = async () => {
     const name = createDraft.trim();
@@ -87,7 +181,7 @@ export function GroupTabs({
     }
   };
 
-  const handleCreateKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
+  const handleCreateKeyDown = (e: ReactKeyboardEvent<HTMLInputElement>) => {
     if (e.nativeEvent.isComposing || e.key === "Process") {
       return;
     }
@@ -101,7 +195,7 @@ export function GroupTabs({
     }
   };
 
-  const handleRenameKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
+  const handleRenameKeyDown = (e: ReactKeyboardEvent<HTMLInputElement>) => {
     if (e.nativeEvent.isComposing || e.key === "Process") {
       return;
     }
@@ -174,62 +268,18 @@ export function GroupTabs({
                 type="button"
                 role="tab"
                 aria-selected={active === group.id}
+                aria-haspopup="menu"
+                aria-expanded={contextMenu?.group.id === group.id}
                 className="group-tabs__tab"
                 onClick={() => onSelect(group.id)}
-                onDoubleClick={(e) => {
-                  e.preventDefault();
-                  setRenamingId(group.id);
-                  setRenameDraft(group.name);
+                onContextMenu={(event) => {
+                  event.preventDefault();
+                  setContextMenu({ group, x: event.clientX, y: event.clientY });
                 }}
-                title="双击重命名"
+                title="右键管理分组"
               >
                 {group.name}
               </button>
-              <div className="group-tabs__item-actions">
-                <button
-                  type="button"
-                  className="group-tabs__icon-btn"
-                  aria-label={`重命名 ${group.name}`}
-                  title="重命名"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setRenamingId(group.id);
-                    setRenameDraft(group.name);
-                  }}
-                >
-                  <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
-                    <path
-                      d="m10.8 2.5 2.7 2.7M3 13l1-3.6 6.9-6.9 2.7 2.7-6.9 6.9L3 13Z"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="1.5"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                    />
-                  </svg>
-                </button>
-                <button
-                  type="button"
-                  className="group-tabs__icon-btn group-tabs__icon-btn--danger"
-                  aria-label={`删除 ${group.name}`}
-                  title="删除分组（笔记保留为无分组）"
-                  disabled={busy}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setDeletingGroup(group);
-                  }}
-                >
-                  <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
-                    <path
-                      d="m4 4 8 8M12 4l-8 8"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="1.5"
-                      strokeLinecap="round"
-                    />
-                  </svg>
-                </button>
-              </div>
             </div>
           ),
         )}
@@ -271,6 +321,37 @@ export function GroupTabs({
           </button>
         )}
       </div>
+      {contextMenu &&
+        createPortal(
+          <div
+            ref={contextMenuRef}
+            className="group-tabs__context-menu"
+            role="menu"
+            aria-label={`${contextMenu.group.name} 分组操作`}
+            style={{ left: contextMenu.x, top: contextMenu.y }}
+            onContextMenu={(event) => event.preventDefault()}
+            onKeyDown={handleContextMenuKeyDown}
+          >
+            <button
+              type="button"
+              role="menuitem"
+              disabled={busy}
+              onClick={() => openRename(contextMenu.group)}
+            >
+              编辑分组
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              className="group-tabs__context-menu-danger"
+              disabled={busy}
+              onClick={() => openDelete(contextMenu.group)}
+            >
+              删除分组
+            </button>
+          </div>,
+          document.body,
+        )}
       <ConfirmDialog
         open={deletingGroup !== null}
         title="删除分组？"
