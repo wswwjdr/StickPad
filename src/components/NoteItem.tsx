@@ -379,7 +379,13 @@ export function NoteItem({
             </div>
           </div>
         ) : (
-          <div className="note-item__text">
+          <div
+            className="note-item__text"
+            title={[
+              note.is_sensitive ? maskSensitiveContent(note.content) : note.content,
+              ...(hasRemark ? [note.remark] : []),
+            ].join("\n")}
+          >
             <span className="note-item__content">
               {note.is_sensitive ? maskSensitiveContent(note.content) : note.content}
             </span>
